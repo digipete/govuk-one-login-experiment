@@ -1,151 +1,267 @@
-# Setting up GOV.UK One Login: step-by-step guide for our experiment
+# Setting up GOV.UK One Login
 
-*Based on the GOV.UK One Login technical documentation (source repo `govuk-one-login/tech-docs` @ `1534b6b`, 30 Nov 2026), the official simulator (`govuk-one-login/simulator` @ `166001d`) and `govuk-one-login/onboarding-examples` (@ `974b0fe`). Published docs: https://docs.sign-in.service.gov.uk*
+A step-by-step guide for running One Login as an experiment: decisions, setup, the code each requirement needs, and who we depend on.
 
-*Team page version of this guide: https://claude.ai/artifact/Bp7sX7cp2DqQZqChCaps7w (shared on request).*
+> [!TIP]
+> **The short version:** we can build and test a full integration (sign in, identity proving, sign out) **today, with no one else's help**, using the official simulator. The first outside dependency is a civil servant registering us for the integration environment.
+
+**Also available as a [team page](https://claude.ai/artifact/Bp7sX7cp2DqQZqChCaps7w)** (private until shared; ask the owner for access).
+
+<details>
+<summary><b>Contents</b></summary>
+
+1. [The route: three environments](#the-route-three-environments)
+2. [How it works](#how-it-works)
+3. [Phase 0: decisions to make before writing code](#phase-0-decisions-to-make-before-writing-code)
+4. [Phase 1: run it locally](#phase-1-run-it-locally)
+5. [What the code must do, step by step](#what-the-code-must-do-step-by-step)
+6. [Gotchas we hit while building it](#gotchas-we-hit-while-building-it)
+7. [Phase 2: integration environment](#phase-2-integration-environment)
+8. [Phase 3: production](#phase-3-production)
+9. [Who we depend on](#who-we-depend-on)
+10. [Running it as an experiment](#running-it-as-an-experiment)
+11. [Sources](#sources)
+
+</details>
 
 ---
 
-## 1. What One Login is, in one paragraph
+## The route: three environments
 
-GOV.UK One Login is an **OpenID Connect (OIDC) provider**. Our service is the *relying party*. We redirect users to One Login, they sign in (and optionally prove their identity), One Login redirects back with a one-time code, and we exchange that code for tokens server-to-server. Two things are specific to One Login:
-
-- **Vectors of Trust (`vtr`)** say how strong the sign-in must be (`Cl` or `Cl.Cm`) and, optionally, how confident the identity must be (`P1`/`P2`).
-- **Identity results come back as a separately signed JWT** (`coreIdentityJWT`) whose keys are published in a **DID document**, not the usual JWKS.
-
+```mermaid
+flowchart LR
+    S["<b>1. Simulator</b><br/>localhost:3000<br/>Docker or Node"]
+    I["<b>2. Integration</b><br/>oidc.integration.account.gov.uk"]
+    P["<b>3. Production</b><br/>oidc.account.gov.uk"]
+    S -- "Gate: admin tool registration<br/>(government email + UK mobile)" --> I
+    I -- "Gate: Engagement Manager ≥ 6 weeks<br/>production config ≥ 10 days" --> P
+    classDef ready fill:#0a7a4a,stroke:#0a7a4a,color:#fff
+    classDef gated fill:#0b1f4b,stroke:#c40f52,stroke-width:3px,color:#fff
+    class S ready
+    class I,P gated
 ```
-Browser ──▶ our /sign-in ──302──▶ One Login /authorize (vtr, state, nonce, claims)
-        ◀── 302 /callback?code&state ◀── user signs in / proves identity
-our server ──POST /token (private_key_jwt client_assertion)──▶ One Login
-           ◀── id_token (ES256) + access_token
-our server ──GET /userinfo (Bearer)──▶ email, phone, [coreIdentityJWT, address, returnCode]
-our server ──verify coreIdentityJWT with key from /.well-known/did.json
+
+| | Environment | What it is | Gate | Status |
+|---|---|---|---|---|
+| 🟢 | **Simulator** | Fake One Login with configurable users, responses and error injection | None | **Ready now.** The experiment runs here. |
+| 🔴 | **Integration** | Real One Login test environment with real sign-in screens | Admin tool registration (government email + UK mobile). P2 test identities come from the One Login team. | Needs people |
+| 🔴 | **Production** | Live | Engagement Manager ≥ 6 weeks ahead; production config ≥ 10 days ahead; changes via Live Service Hub | Out of scope |
+
+---
+
+## How it works
+
+One Login is an **OpenID Connect provider** and our service is the relying party. Users sign in on One Login, come back with a one-time code, and we swap it for tokens server to server.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User's browser
+    participant RP as Our service
+    participant OL as One Login
+    participant DID as Identity DID doc
+
+    U->>RP: GET /sign-in
+    RP-->>U: 302 to /authorize (vtr, state, nonce, claims)
+    U->>OL: /authorize
+    Note over U,OL: User signs in, optionally proves identity
+    OL-->>U: 302 to our callback (code, state)
+    U->>RP: GET /oidc/authorization-code/callback
+    RP->>OL: POST /token (private_key_jwt client assertion)
+    OL-->>RP: id_token (ES256) + access_token
+    RP->>OL: GET /userinfo (Bearer)
+    OL-->>RP: email, phone, [coreIdentityJWT, address, returnCode]
+    RP->>DID: GET /.well-known/did.json
+    DID-->>RP: identity signing keys
+    Note over RP: Verify coreIdentityJWT, map sub to our own user ID
 ```
 
-## 2. The three environments (and who gates each one)
+### Two things specific to One Login
 
-| Environment | What it is | Who can use it | Gate |
-|---|---|---|---|
-| **Simulator** (local, Docker or Node) | Fake One Login with configurable users, responses and **error injection** | Anyone, no sign-up | None. **This is where our experiment runs today.** |
-| **Integration** (`oidc.integration.account.gov.uk`) | Real One Login test environment with real sign-in screens | Teams registered in the self-service admin tool | Government email + UK mobile. Test identities for P2 come from the One Login team. |
-| **Production** (`oidc.account.gov.uk`) | Live | Onboarded services only | Engagement Manager (≥6 weeks), production config (≥10 days), Live Service Hub for changes |
+> [!NOTE]
+> **Vectors of trust.** `vtr` sets sign-in strength: `Cl` (password) or `Cl.Cm` (password and 2FA). Add `P1` or `P2` for identity confidence, for example `["Cl.Cm.P2"]`.
+> The ID token's `vot` only ever holds the credential part. The identity level is inside the core identity JWT.
 
----
-
-## 3. Phase 0: decisions to make before writing code
-
-These are product and architecture decisions. Record them; they become your client configuration.
-
-| # | Decision | Options (from the docs) | Our experiment default |
-|---|---|---|---|
-| 0.1 | **Level of authentication** | `Cl` (password only, only if you hold no personal data) or `Cl.Cm` (password + 2FA: SMS or authenticator app) | `Cl.Cm` |
-| 0.2 | **Level of identity confidence** | `P0` (none), `P1` (low), `P2` (medium, the most common) | `P0` for sign-in, `P2` for the identity journey |
-| 0.3 | **User attributes** | Scopes `openid` (mandatory), `email`, `phone`. Identity claims (userinfo only): `coreIdentityJWT`, `address`, `passport`, `drivingPermit`, `returnCode` | `openid email phone` + `coreIdentityJWT`, `address`, `returnCode` |
-| 0.4 | **Token auth method** | `private_key_jwt` (default, use this) or `client_secret_post` (only by exception for third-party platforms that can't do it) | `private_key_jwt` |
-| 0.5 | **Sector identifier** | Determines the pairwise `sub`. Services sharing a sector identifier see the same `sub` for a user. | Only matters if multiple services must share users. Decide before production. |
-| 0.6 | **Public key sharing** | Static key (fine for testing) or a **JWKS URL** (strongly recommended for production: rotation without config changes) | Static key locally and in integration |
-| 0.7 | **Client per environment** | The docs say one client ID per environment (dev, staging, integration, prod...) | One per environment |
-| 0.8 | **Who owns the client config** | Configs are tied to the admin-tool user who created them and **cannot be transferred** | Use a long-lived team member's account, not a contractor's |
-
-> **Product note on 0.2:** the docs recommend **two separate requests**: sign in first (`Cl.Cm`), then a second request for identity (`Cl.Cm.P2`). This improves account-creation completion, lets you track who failed identity checks, and supports users returning from in-person checks. Our app follows this pattern.
+> [!NOTE]
+> **Identity is a separate signed JWT.** Its signing keys are published in a **DID document**, not the usual JWKS. Split the `kid` into controller and key ID, check the controller matches the document, find the key in `assertionMethod`, then verify ES256, `iss`, `aud`, `sub` and `exp`.
 
 ---
 
-## 4. Phase 1: run it locally against the simulator (no dependencies on anyone)
+## Phase 0: decisions to make before writing code
 
-Prerequisites: Node 22.11+, git, openssl. Docker is optional; the start script falls back to running the simulator from source.
+These are product and architecture decisions. Record them; they become the client configuration.
+
+| Decision | Options in the docs | Experiment default |
+|---|---|---|
+| **Level of authentication** | `Cl` (password only, only if you hold no personal data) or `Cl.Cm` (password and 2FA by SMS or authenticator app) | `Cl.Cm` |
+| **Identity confidence** | `P0` none, `P1` low, `P2` medium (the most common) | `P0` for sign-in, `P2` for the identity journey |
+| **User attributes** | Scopes `openid` (mandatory), `email`, `phone`. Identity claims via userinfo: `coreIdentityJWT`, `address`, `passport`, `drivingPermit`, `returnCode` | `openid email phone` plus `coreIdentityJWT`, `address`, `returnCode` |
+| **Token auth method** | `private_key_jwt`, or `client_secret_post` only by exception for third-party platforms | `private_key_jwt` |
+| **Sector identifier** | Sets the pairwise `sub`; services sharing one see the same `sub` for a user | Only matters if services share users; decide before production |
+| **Public key sharing** | Static key (fine for testing) or a JWKS URL (strongly recommended for production) | Static key locally and in integration |
+| **Clients per environment** | One client ID per environment | One each |
+| **Who owns the config** | Tied to the admin-tool user who created it and **cannot be transferred** | A long-lived team member, not a contractor |
+
+> [!TIP]
+> **On identity:** the docs recommend two separate requests: sign in first (`Cl.Cm`), then a second request for identity (`Cl.Cm.P2`). More users complete account creation, you can see who failed identity checks, and returning in-person users are easier to support. The experiment app follows this pattern.
+
+---
+
+## Phase 1: run it locally
+
+Needs Node 22.11+, git and openssl. Docker is optional; the start script builds the simulator from source if Docker is missing.
 
 ```bash
+git clone https://github.com/digipete/govuk-one-login-experiment
 cd govuk-one-login-experiment
 npm install
-
-# Step 1 - generate an RSA-2048 key pair (exact openssl commands from the docs)
-npm run keys                       # -> keys/simulator_{private,public}_key.pem
-
-# Step 2 - start the simulator, "registered" with our client ID, public key, redirect URIs
-npm run simulator                  # terminal 1, http://localhost:3000
-
-# Step 3 - start our relying party
-npm run dev:sim                    # terminal 2, http://localhost:8080
-
-# Step 4 - open http://localhost:8080 -> Sign in -> Prove identity -> Sign out
-
-# Step 5 - automated checks (with both running)
-npm run test:e2e                   # happy path: sign in, prove identity, sign out
-npm run test:security              # 13 bad-token scenarios must all be rejected
+npm run keys        # RSA 2048 key pair in ./keys (git-ignored)
+npm run simulator   # terminal 1, :3000
+npm run dev:sim     # terminal 2, :8080, then open http://localhost:8080
 ```
 
-Useful simulator controls:
-- `curl localhost:3000/config`: view the current config.
-- `INTERACTIVE_MODE=true npm run simulator`: pick the user and response for each journey in a form (good for demos and QA).
-- `POST /config` with `{"responseConfiguration": {...}}` or `{"errorConfiguration": {...}}`: change users and errors at runtime.
+With both running:
+
+```bash
+npm run test:e2e       # sign in, prove identity, sign out (headless Chromium via Playwright)
+npm run test:security  # 13 bad-token cases must all be rejected
+```
+
+### Simulator controls
+
+| Want to… | Do this |
+|---|---|
+| See the current config | `curl localhost:3000/config` |
+| Choose the user and response by hand on each journey (demos, QA) | `INTERACTIVE_MODE=true npm run simulator` |
+| Inject errors at runtime | `POST /config` with `errorConfiguration`, e.g. `{"idTokenErrors":["NONCE_NOT_MATCHING"]}`. This is how the security test works. |
 
 ---
 
-## 5. Implementation steps (what the code does, and why)
+## What the code must do, step by step
 
-Each step maps to a "must" in the docs. File references are to this repo.
+Each row is a requirement from the docs and where the experiment app meets it.
 
-| Step | What | Where | Doc requirement |
+| Step | What | Docs requirement | In the app |
 |---|---|---|---|
-| 6 | **Discovery**: load `/.well-known/openid-configuration` once and cache it | `src/onelogin.js` `getOidcConfig` | Cache it; keep using the cache if One Login is briefly unavailable |
-| 7 | **Authorize request**: `response_type=code`, `scope`, `client_id`, `redirect_uri`, random `state` + `nonce`, `vtr=["Cl.Cm"]` (or `["Cl.Cm.P2"]` + URL-encoded `claims`), `ui_locales=en\|cy` | `buildAuthorizeUrl` | `redirect_uri` must exactly match a registered one. Optional: JAR (signed request object), PKCE |
-| 8 | **Token request**: `private_key_jwt` client assertion with `iss`=`sub`=client_id, `aud`=token URL or issuer, unique `jti`, `exp` (~5 min), `iat`; **User-Agent header set** | `handleCallback`, `userAgentFetch` | A missing User-Agent gets **403** |
-| 9 | **Validate ID token**: signature against `jwks_uri` (key chosen by `kid`, `alg` must match), `iss`, `aud`, `exp`, `nonce`, **`vot` equals the requested credential level** | `handleCallback` | "You must perform all of the validation… or your integration may not be secure" |
-| 10 | **/userinfo**: Bearer access token (expires in ~180s); `sub` must match the ID token | `handleCallback` | Don't use `sub` or `email` as your primary key. Map `sub` to your own user ID |
-| 11 | **Validate `coreIdentityJWT`**: split `kid` into DID controller + key ID, fetch `https://identity[.integration].account.gov.uk/.well-known/did.json`, check controller = doc `id`, find the `assertionMethod` by `kid`, verify ES256, `iss`, `aud`=client_id, `sub`=ID token sub, `exp` | `src/identity.js` | Unknown `kid` means **do not trust**. Refresh the DID doc once to allow for key rotation |
-| 12 | **Logout**: destroy our session, then redirect the browser to One Login `/logout?id_token_hint=…&post_logout_redirect_uri=…&state=…` | `/sign-out` in `src/server.js` | Required: the One Login session cookie persists even when the browser closes |
-| 13 | **Session**: regenerate the session ID on sign-in; lifetime ≤ 1 hour | `src/server.js` | One Login session = 1 hour |
-
-### Gotchas we hit while building (worth knowing before you start)
-
-1. **`openid-client` v6 does not verify the ID token signature by default** for tokens fetched directly from `/token`. OIDC Core allows this, but One Login's docs say you **must** verify it. Our security test caught this: an invalidly signed ID token was accepted until we added an explicit JWKS check. **Check this in whatever library or platform you use.**
-2. **`returnCode` is present but empty (`[]`) on success.** Only a non-empty list means identity was not proven. A naive `if (returnCode)` treats every success as a failure.
-3. One Login signs ID tokens with **ES256** by default. Many libraries default to RS256, so configure it (or ask for RS256 in your client config).
-4. `vtr` is a **JSON array inside a query string**: `vtr=["Cl.Cm"]`, URL-encoded.
-5. The ID token's `vot` only ever contains the credential part (`Cl.Cm`), even on an identity journey. The identity level (`P2`) is inside the `coreIdentityJWT`.
+| **Discovery** | Load `/.well-known/openid-configuration` once and cache it | Cache it; keep using the cache during a brief outage | [`getOidcConfig`](../src/onelogin.js) |
+| **Authorize** | `response_type=code`, `scope`, `client_id`, `redirect_uri`, random `state` and `nonce`, `vtr`, `ui_locales` (`en` or `cy`), plus URL-encoded `claims` for identity | `redirect_uri` must exactly match a registered one. JAR and PKCE are optional | [`buildAuthorizeUrl`](../src/onelogin.js) |
+| **Token** | Client assertion with `iss` = `sub` = client ID, `aud`, unique `jti`, `exp` ~5 min, `iat`. Always send a User-Agent | A missing User-Agent gets a **403** | [`handleCallback`](../src/onelogin.js) |
+| **ID token** | Signature against `jwks_uri` by `kid` with matching `alg`; `iss`, `aud`, `exp`, `nonce`; `vot` equals the requested credential level | **All checks are mandatory** | [`handleCallback`](../src/onelogin.js) |
+| **Userinfo** | Bearer access token (~180 s); `sub` must match the ID token | Never use `sub` or email as your primary key; map `sub` to your own user ID | [`handleCallback`](../src/onelogin.js), [`linkUser`](../src/server.js) |
+| **Core identity** | Verify via the DID document; refresh it once if the `kid` is unknown | An unknown `kid` means **do not trust** the JWT | [`identity.js`](../src/identity.js) |
+| **Logout** | Destroy our session, then send the browser to `/logout` with `id_token_hint`, `post_logout_redirect_uri` and `state` | Required: the One Login session cookie survives closing the browser | [`/sign-out`](../src/server.js) |
+| **Session** | Regenerate the session ID on sign-in; lifetime one hour or less | One Login sessions last one hour | [`server.js`](../src/server.js) |
 
 ---
 
-## 6. Phase 2: move to the integration environment
+## Gotchas we hit while building it
 
-1. **Register** (≈5 min) at https://admin.sign-in.service.gov.uk/register/enter-email-address. *Needs a recognised government email and a UK mobile (07/+44).* If no one on the team has one, a civil servant must register for us.
-2. **Create the client config**: service name, redirect URI `http://localhost:8080/oidc/authorization-code/callback`, post-logout URI `http://localhost:8080/signed-out`, scopes `openid email phone`, public key = contents of `keys/integration_public_key.pem` (generate with `bash scripts/generate-keys.sh integration`), ID token alg ES256, contacts, landing page URL, sector identifier.
-3. `cp .env.integration.example .env.integration` and set `OIDC_CLIENT_ID`. Then run `npm run dev:int`.
-4. **Auth journey**: create a real test account (an email you can read; Gmail `+1` aliases work). For automated tests, choose the authenticator app and keep the TOTP secret. See `onboarding-examples/tools/totp`.
-5. **Identity journey**: in the admin tool set *Prove user's identities = Yes* and add claims `coreIdentityJWT`, `returnCode`, `address`. **Email govuk-one-login@digital.cabinet-office.gov.uk for fictional test identities and their KBV answers.** You cannot complete P2 in integration without them.
-6. Run the same manual journeys. `test:security` stays simulator-only, because integration can't inject errors.
+> [!CAUTION]
+> **The library skips the ID token signature check.** `openid-client` v6 doesn't verify signatures on ID tokens fetched straight from `/token`. OIDC Core allows this; One Login's docs say you **must** verify. Our security test caught an invalidly signed token being accepted until we added an explicit JWKS check. **Check this in whatever library or platform you choose.**
 
-## 7. Phase 3: production (out of scope for the experiment, but plan for it)
+> [!WARNING]
+> **An empty `returnCode` means success.** On a successful identity check, `returnCode` is present but empty (`[]`). Only a non-empty list means identity wasn't proven. A plain "is it present?" check reports every success as a failure.
 
-- Register for an **Engagement Manager** at https://www.sign-in.service.gov.uk/register **≥ 6 weeks** before go-live.
-- Send the EM your tested integration client ID + ≥2 technical contacts. One Login emails a draft JSON production config. Fill in only the placeholders and return it. **Request ≥ 10 days before** private/public beta.
-- Production: new client ID, `https://oidc.account.gov.uk/` discovery, a **new key pair**, ideally a **JWKS endpoint** (HTTPS, public, responds within 5s, unique `kid`, no IP allowlisting).
-- Only call production from your production environment. After go-live, all changes go through the **Live Service Hub**.
-- Add **back-channel logout** (`back_channel_logout_uri`). When a logout notification arrives, end all sessions for that user. *Not implemented here, because the simulator doesn't send these.*
-- Usual service obligations still apply: GOV.UK Service Standard scoping, DPIA and data-sharing considerations for identity attributes, accessibility.
+> [!NOTE]
+> - **ID tokens are ES256 by default.** Many libraries assume RS256. Configure ES256, or ask for RS256 in the client config.
+> - **`vtr` is JSON inside a query string.** Send `vtr=["Cl.Cm"]`, URL-encoded.
+> - **`vot` never shows identity level.** Even on an identity journey the ID token says `Cl.Cm`. `P2` is inside the core identity JWT.
+
+<details>
+<summary><b>Security test results</b> (13 of 13 bad tokens rejected)</summary>
+
+| Token | Injected error | Rejected with |
+|---|---|---|
+| ID token | `INVALID_SIGNATURE` | signature verification failed |
+| ID token | `NONCE_NOT_MATCHING` | unexpected JWT claim value |
+| ID token | `INVALID_AUD` | unexpected JWT claim value |
+| ID token | `INVALID_ISS` | unexpected JWT claim value |
+| ID token | `TOKEN_EXPIRED` | JWT timestamp claim failed validation |
+| ID token | `INCORRECT_VOT` | `vot` "Cl" does not match requested "Cl.Cm" |
+| ID token | `INVALID_ALG_HEADER` | invalid response |
+| Core identity | `INVALID_SIGNATURE` | signature verification failed |
+| Core identity | `INVALID_AUD` | unexpected "aud" |
+| Core identity | `INVALID_ISS` | unexpected "iss" |
+| Core identity | `INCORRECT_SUB` | sub does not match ID token sub |
+| Core identity | `TOKEN_EXPIRED` | "exp" check failed |
+| Core identity | `INVALID_ALG_HEADER` | alg must be ES256, got HS256 |
+
+Run it yourself with `npm run test:security`.
+
+</details>
 
 ---
 
-## 8. Dependencies on other people
+## Phase 2: integration environment
 
-| Dependency | Who | Needed for | Lead time | Blocks the local experiment? |
+1. **Register** (about 5 minutes) in the [One Login admin tool](https://admin.sign-in.service.gov.uk/register/enter-email-address). Needs a government email and a UK mobile. If nobody on the team has one, a civil servant registers for us.
+2. **Create the client config:**
+   - redirect URI `http://localhost:8080/oidc/authorization-code/callback`
+   - post-logout URI `http://localhost:8080/signed-out`
+   - scopes `openid email phone`
+   - public key from `bash scripts/generate-keys.sh integration`
+   - ID token algorithm ES256, contacts, landing page URL, sector identifier
+3. Copy `.env.integration.example` to `.env.integration`, set `OIDC_CLIENT_ID`, run `npm run dev:int`.
+4. **Sign-in journey:** create a real test account with an email you can read (Gmail `+1` aliases work). For automated tests, choose the authenticator app and keep its TOTP secret; see [`onboarding-examples/tools/totp`](https://github.com/govuk-one-login/onboarding-examples/tree/main/tools/totp).
+5. **Identity journey:** set *Prove user's identities* to **Yes** and add the `coreIdentityJWT`, `returnCode` and `address` claims.
+
+> [!IMPORTANT]
+> You can't complete a P2 identity journey in integration without **fictional test identities and their KBV answers**. Email govuk-one-login@digital.cabinet-office.gov.uk early.
+
+> [!NOTE]
+> The security test stays simulator-only: the integration environment can't inject errors.
+
+---
+
+## Phase 3: production
+
+Not part of the experiment, but plan for it.
+
+- [ ] Register interest for an **Engagement Manager** at [sign-in.service.gov.uk/register](https://www.sign-in.service.gov.uk/register) **≥ 6 weeks** before go-live.
+- [ ] Send them the tested integration client ID and two or more technical contacts. One Login emails a draft JSON config; fill in only the placeholders. Request **≥ 10 days** before private or public beta.
+- [ ] Use a new client ID, `https://oidc.account.gov.uk/` discovery, a **new key pair** and ideally a **JWKS endpoint** (HTTPS, public, answers within 5 seconds, unique `kid`, no IP allowlisting).
+- [ ] Call production only from your production environment. After go-live, changes go through the **Live Service Hub**.
+- [ ] Add **back-channel logout** and end all of a user's sessions when a notification arrives. *Not in the experiment app: the simulator doesn't send these.*
+- [ ] Usual obligations still apply: Service Standard scoping, a DPIA for identity attributes, accessibility.
+
+---
+
+## Who we depend on
+
+Nothing here blocks the local experiment. The two production lead times are the ones to start early.
+
+| What we need | From | Needed for | Lead time | Blocks local? |
 |---|---|---|---|---|
-| Government email + UK mobile to register in the admin tool | A civil servant on our side (or partner department) | Phase 2 | Minutes, once we have the person | **No** |
-| Ownership of the client config (can't be transferred later) | A stable team member | Phase 2+ | Decide up front | No |
-| Fictional P2 test identities + KBV answers | GOV.UK One Login team (govuk-one-login@digital.cabinet-office.gov.uk) | Phase 2 identity journeys | Unknown; ask early | No |
-| `returnCode` meanings | GOV.UK One Login team (same mailbox, disclosed on request for security reasons) | Handling failed identity checks | Unknown | No |
-| Sector identifier choice / sharing users across services | Our architecture + any sibling services in our org | Before production | Org decision | No |
-| Engagement Manager | GOV.UK One Login | Production | **≥ 6 weeks** | No |
-| Production config creation | GOV.UK One Login | Production | **≥ 10 days** | No |
-| `client_secret_post` exception (only if using a third-party platform) | GOV.UK One Login | Any env | Unknown | No |
-| Network access to `*.account.gov.uk` from wherever we run integration tests | Our platform/infra | Phase 2 | — | No |
-| Docker Desktop with host networking (if using the official compose files) | Our IT/device policy | Phase 1 on laptops (optional) | — | No (Node fallback) |
+| Government email + UK mobile to register | A civil servant on our side or a partner department | Integration | Minutes, once we have the person | No |
+| A stable owner for the client config | A long-lived team member | Integration onwards | Decide up front | No |
+| Fictional P2 test identities + KBV answers | GOV.UK One Login team (govuk-one-login@digital.cabinet-office.gov.uk) | Identity journeys in integration | Not stated; **ask early** | No |
+| What each `returnCode` means | GOV.UK One Login team (same mailbox; shared on request) | Handling failed identity checks | Not stated | No |
+| Sector identifier and user sharing | Our architects and any sibling services | Production | Organisation decision | No |
+| Network access to `*.account.gov.uk` | Our platform team | Integration testing | Internal | No |
+| Engagement Manager | GOV.UK One Login | Production | **⏱ 6+ weeks** | No |
+| Production configuration | GOV.UK One Login | Production | **⏱ 10+ days** | No |
+| `client_secret_post` exception (third-party platforms only) | GOV.UK One Login | Any environment | Not stated | No |
 
-## 9. Running it as an experiment: suggested hypotheses and measures
+---
 
-- **Feasibility**: can we integrate (sign-in + identity + logout) with less than X days of engineering? Track actual effort per phase.
-- **Fit**: does `P2` + `address` give us the attributes our service actually needs? Map each field we'd use to a user need. Anything we don't need, don't request.
-- **User journey**: in integration, time the account-creation and identity journeys and walk them with a researcher; check the Welsh (`ui_locales=cy`) journey if relevant.
-- **Operability**: behaviour during One Login key rotation (simulator: `PUBLISH_NEW_ID_TOKEN_SIGNING_KEYS` / `USE_NEW_ID_TOKEN_SIGNING_KEYS`), discovery outage (cached), session expiry.
-- **Exit criteria** for "go to production planning": all of the security tests pass, the integration auth + P2 journeys work end-to-end, and the dependency table above has named owners.
+## Running it as an experiment
+
+| Question | How to answer it |
+|---|---|
+| **Feasibility** | Can we integrate sign-in, identity and logout within our effort budget? Track actual effort for each phase. |
+| **Fit** | Do `P2` and `address` give us what the service needs? Map each field to a user need; don't request anything we won't use. |
+| **User journey** | In integration, time account creation and identity proving and walk them with a researcher. Check the Welsh journey (`ui_locales=cy`) if relevant. |
+| **Operability** | Test key rotation (simulator: `PUBLISH_NEW_ID_TOKEN_SIGNING_KEYS`, `USE_NEW_ID_TOKEN_SIGNING_KEYS`), a discovery outage and session expiry. |
+
+> [!IMPORTANT]
+> **Exit criteria for production planning:** all security tests pass, integration sign-in and P2 journeys work end to end, and every dependency above has a named owner.
+
+---
+
+## Sources
+
+- GOV.UK One Login technical documentation: <https://docs.sign-in.service.gov.uk>, read from the [`govuk-one-login/tech-docs`](https://github.com/govuk-one-login/tech-docs) source at commit `1534b6b` (30 November 2026)
+- Official simulator: [`govuk-one-login/simulator`](https://github.com/govuk-one-login/simulator) at `166001d`
+- Official examples: [`govuk-one-login/onboarding-examples`](https://github.com/govuk-one-login/onboarding-examples) at `974b0fe`
+
+<sub>The experiment app was tested end to end against the simulator only. The integration environment steps come from the docs and have not been run yet.</sub>

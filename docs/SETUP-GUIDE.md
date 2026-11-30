@@ -2,6 +2,8 @@
 
 *Based on the GOV.UK One Login technical documentation (source repo `govuk-one-login/tech-docs` @ `1534b6b`, 30 Nov 2026), the official simulator (`govuk-one-login/simulator` @ `166001d`) and `govuk-one-login/onboarding-examples` (@ `974b0fe`). Published docs: https://docs.sign-in.service.gov.uk*
 
+*Team page version of this guide: https://claude.ai/artifact/Bp7sX7cp2DqQZqChCaps7w (shared on request).*
+
 ---
 
 ## 1. What One Login is, in one paragraph

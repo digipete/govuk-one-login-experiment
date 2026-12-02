@@ -1,0 +1,14 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: terraform
+    directory: /infra/service
+    schedule: { interval: monthly }
+  - package-ecosystem: terraform
+    directory: /infra/bootstrap
+    schedule: { interval: monthly }

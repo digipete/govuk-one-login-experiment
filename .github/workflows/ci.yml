@@ -1,0 +1,66 @@
+# Runs on every pull request and is reused by deploy.yml before anything is deployed.
+# No AWS access: the One Login simulator runs inside the GitHub runner.
+name: CI
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: App tests (simulator)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Dependency audit (production deps, high+)
+        run: npm audit --omit=dev --audit-level=high
+      - run: npm run keys
+      - name: Start One Login simulator
+        run: |
+          npm run simulator > simulator.log 2>&1 &
+          for i in $(seq 60); do curl -sf localhost:3000/.well-known/openid-configuration >/dev/null && exit 0; sleep 2; done
+          cat simulator.log; exit 1
+      - name: Start app
+        run: |
+          npm run start:sim > app.log 2>&1 &
+          for i in $(seq 30); do curl -sf localhost:8080/healthz >/dev/null && exit 0; sleep 1; done
+          cat app.log; exit 1
+      - run: npx playwright install --with-deps chromium
+      - name: End-to-end (sign in, prove identity, sign out)
+        run: npm run test:e2e
+      - name: Front-end handoff contract
+        run: npm run test:handoff
+      - name: Security (13 bad-token scenarios must all be rejected)
+        run: npm run test:security
+      - name: Logs on failure
+        if: failure()
+        run: tail -n 200 app.log simulator.log
+
+  infra:
+    name: Terraform checks (offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.17"
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive infra
+      - run: terraform -chdir=infra/bootstrap init -backend=false -input=false && terraform -chdir=infra/bootstrap validate
+      - run: terraform -chdir=infra/service init -backend=false -input=false && terraform -chdir=infra/service validate
+      - run: npm run package:lambda
+      - name: Plan both environment shapes against a mocked AWS API
+        run: terraform -chdir=infra/service test

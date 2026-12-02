@@ -18,8 +18,14 @@ if grep -Eq '^use_simulator *= *true' "$VARS"; then
   tag="$(date -u +%Y%m%d%H%M%S)"
   echo "Building simulator image from $base" >&2
   aws ecr get-login-password | docker login --username AWS --password-stdin "${SIMULATOR_ECR_URL%%/*}" >/dev/null
-  # Lambda needs a plain linux/amd64 manifest (no attestation index).
-  docker build --platform linux/amd64 --provenance=false --pull --build-arg "SIMULATOR_IMAGE=$base" \
+  # Registries occasionally drop a layer download (EOF); retry before building.
+  for i in 1 2 3 4 5; do
+    docker pull --platform linux/amd64 "$base" >/dev/null && break
+    (( i == 5 )) && { echo "Could not pull $base" >&2; exit 1; }
+    echo "Pull attempt $i failed; retrying in $((i * 10)) s" >&2; sleep $((i * 10))
+  done
+  # Lambda needs a plain linux/amd64 manifest (no attestation index). The base is pulled above.
+  docker build --platform linux/amd64 --provenance=false --build-arg "SIMULATOR_IMAGE=$base" \
     -t "$SIMULATOR_ECR_URL:$tag" "$ROOT/infra/simulator"
   docker push "$SIMULATOR_ECR_URL:$tag" >/dev/null
   digest="$(aws ecr describe-images --repository-name "$SIMULATOR_REPO" --image-ids "imageTag=$tag" --query 'imageDetails[0].imageDigest' --output text)"

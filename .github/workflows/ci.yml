@@ -23,6 +23,13 @@ jobs:
       - name: Dependency audit (production deps, high+)
         run: npm audit --omit=dev --audit-level=high
       - run: npm run keys
+      - name: Pull simulator image (retries transient registry errors)
+        run: |
+          for i in 1 2 3 4 5; do
+            docker pull ghcr.io/govuk-one-login/simulator:latest && exit 0
+            echo "Pull attempt $i failed; retrying in $((i * 10)) s"; sleep $((i * 10))
+          done
+          exit 1
       - name: Start One Login simulator
         run: |
           npm run simulator > simulator.log 2>&1 &

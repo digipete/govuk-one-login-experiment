@@ -1,37 +1,56 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
 import session from "express-session";
-import { config, paths } from "./config.js";
+import { config, onLambda, paths } from "./config.js";
 import { buildAuthorizeUrl, buildLogoutUrl, CLAIMS, getOidcConfig, handleCallback } from "./onelogin.js";
 import { verifyCoreIdentity } from "./identity.js";
+import { kv, KvSessionStore } from "./store.js";
+import { log, metric, requestLogger } from "./log.js";
+import { issueHandoffCode, linkUser, saveProfile } from "./users.js";
+import { internalApi } from "./internal-api.js";
+
+const SESSION_MAX_AGE_MS = 60 * 60 * 1000; // Docs: One Login's own session lasts 1 hour; keep ours no longer.
 
 const app = express();
 app.disable("x-powered-by");
+// On AWS we sit behind API Gateway, which sets X-Forwarded-Proto. Without this,
+// Express thinks the request is plain HTTP and silently drops the `secure` cookie.
+app.set("trust proxy", true);
+app.use(requestLogger);
+app.use((req, res, next) => {
+  res.set({
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "referrer-policy": "no-referrer",
+    "content-security-policy": "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
+  });
+  if (!config.allowInsecureHttp) res.set("strict-transport-security", "max-age=31536000; includeSubDomains");
+  next();
+});
+
+// Health check for the readiness probe and the scheduled monitor. No dependencies, no session.
+app.get("/healthz", (req, res) => res.set("cache-control", "no-store").json({ status: "ok", env: config.envName }));
+
+// Server-to-server API for the front end (IAM-authorised on AWS). No browser session involved.
+app.use("/internal", internalApi);
+
 app.use(
   session({
     name: "experiment.sid",
     secret: config.sessionSecret,
+    store: new KvSessionStore(kv, SESSION_MAX_AGE_MS / 1000),
     resave: false,
     saveUninitialized: false,
-    // Docs: One Login's own session lasts 1 hour; keep ours no longer.
-    cookie: { httpOnly: true, sameSite: "lax", secure: !config.allowInsecureHttp, maxAge: 60 * 60 * 1000 },
+    cookie: { httpOnly: true, sameSite: "lax", secure: !config.allowInsecureHttp, maxAge: SESSION_MAX_AGE_MS },
   })
 );
-
-// Docs: do NOT use `sub` (or email) as your primary key - map it to your own ID.
-// In-memory for the experiment; this would be a database table in a real service.
-const usersBySub = new Map();
-function linkUser(sub) {
-  if (!usersBySub.has(sub)) usersBySub.set(sub, { userId: randomUUID(), firstSeen: new Date().toISOString() });
-  return usersBySub.get(sub);
-}
 
 const esc = (v) =>
   String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const json = (v) => `<pre>${esc(JSON.stringify(v, null, 2))}</pre>`;
 
 function page(title, body, req) {
-  const signedIn = Boolean(req.session.user);
+  const signedIn = Boolean(req.session?.user);
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title>
 <style>
@@ -45,6 +64,38 @@ function page(title, body, req) {
 </style></head><body>
 <header><strong>One Login experiment</strong>${signedIn ? '<a href="/sign-out" id="sign-out">Sign out</a>' : ""}</header>
 <main><h1>${esc(title)}</h1>${body}</main></body></html>`;
+}
+
+class BadRequest extends Error {
+  status = 400;
+}
+
+// Front-end redirects: only exact, pre-registered URLs (origin + path) are accepted,
+// so we can never be used as an open redirect.
+function checkReturnTo(raw) {
+  if (raw === undefined) return undefined;
+  let url;
+  try {
+    url = new URL(String(raw));
+  } catch {
+    throw new BadRequest("return_to is not a valid URL");
+  }
+  const normalised = url.origin + url.pathname;
+  if (url.search || url.hash || !config.frontendReturnUrls.includes(normalised)) {
+    throw new BadRequest("return_to is not a registered front-end URL");
+  }
+  return normalised;
+}
+function checkClientState(raw) {
+  if (raw === undefined) return undefined;
+  const s = String(raw);
+  if (s.length > 512 || !/^[\x21-\x7e]*$/.test(s)) throw new BadRequest("state must be up to 512 printable ASCII characters");
+  return s;
+}
+function withParams(base, params) {
+  const url = new URL(base);
+  for (const [k, v] of Object.entries(params)) if (v !== undefined) url.searchParams.set(k, v);
+  return url.href;
 }
 
 app.get("/", (req, res) => {
@@ -62,31 +113,40 @@ app.get("/", (req, res) => {
 });
 
 async function startJourney(req, res, journey) {
+  const returnTo = checkReturnTo(req.query.return_to);
+  const clientState = checkClientState(req.query.state);
   const pending = await buildAuthorizeUrl(journey);
-  req.session.pending = { state: pending.state, nonce: pending.nonce, vtr: pending.vtr, journey };
-  req.session.save(() => res.redirect(pending.url));
+  req.session.pending = { state: pending.state, nonce: pending.nonce, vtr: pending.vtr, journey, returnTo, clientState };
+  req.session.save((err) => (err ? res.status(500).end() : res.redirect(pending.url)));
 }
 
 app.get("/sign-in", (req, res, next) => startJourney(req, res, "auth").catch(next));
 app.get("/verify", (req, res, next) => {
   // Docs: authenticate first, then make a separate identity request.
-  if (!req.session.user) return res.redirect("/sign-in");
+  if (!req.session.user) {
+    const qs = new URLSearchParams(req.query).toString();
+    return res.redirect(`/sign-in${qs ? `?${qs}` : ""}`);
+  }
   startJourney(req, res, "identity").catch(next);
 });
 
 app.get(paths.callback, async (req, res, next) => {
+  const pending = req.session.pending;
   try {
     if (req.query.error) {
-      // e.g. access_denied, login_required - show it rather than crash
+      // e.g. access_denied, login_required - show it (or pass it to the front end) rather than crash
+      metric("OneLoginError", 1, { requestId: req.requestId, error: String(req.query.error) });
+      if (pending?.returnTo) {
+        return res.redirect(withParams(pending.returnTo, { error: String(req.query.error), state: pending.clientState }));
+      }
       return res.status(400).send(
         page("Sign in failed", `<p class="err" id="error">${esc(req.query.error)}: ${esc(req.query.error_description ?? "")}</p><p><a href="/">Start again</a></p>`, req)
       );
     }
-    const pending = req.session.pending;
     if (!pending) throw new Error("No pending authorisation request in session (expired or replayed callback)");
     const currentUrl = new URL(req.originalUrl, config.baseUrl);
     const { tokens, idClaims, userinfo } = await handleCallback(currentUrl, pending);
-    const linked = linkUser(idClaims.sub);
+    const linked = await linkUser(idClaims.sub);
 
     let identity;
     let returnCodes;
@@ -95,52 +155,92 @@ app.get(paths.callback, async (req, res, next) => {
       const codes = userinfo[CLAIMS.returnCode];
       if (Array.isArray(codes) && codes.length > 0) {
         returnCodes = codes;
+        metric("IdentityNotProven", 1, { requestId: req.requestId });
       } else if (userinfo[CLAIMS.coreIdentity]) {
         const core = await verifyCoreIdentity(userinfo[CLAIMS.coreIdentity], idClaims.sub);
         identity = { vot: core.vot, vc: core.vc, address: userinfo[CLAIMS.address] };
+        metric("IdentityProven", 1, { requestId: req.requestId });
       } else {
         throw new Error("Identity journey returned neither coreIdentityJWT nor returnCode");
       }
     }
+    metric("SignInCompleted", 1, { requestId: req.requestId, journey: pending.journey });
+    await saveProfile(linked.userId, { idClaims, userinfo, identity });
 
     const user = { ...linked, idClaims, userinfo, idToken: tokens.id_token, identity, returnCodes };
+    const destination = pending.returnTo
+      ? withParams(pending.returnTo, {
+          code: await issueHandoffCode(linked.userId),
+          state: pending.clientState,
+          ...(returnCodes ? { identity_error: "not_proven" } : {}),
+        })
+      : "/";
     // Rotate the session ID on sign-in to prevent session fixation.
     req.session.regenerate((err) => {
       if (err) return next(err);
       req.session.user = user;
-      req.session.save(() => res.redirect("/"));
+      req.session.save((saveErr) => (saveErr ? next(saveErr) : res.redirect(destination)));
     });
   } catch (err) {
+    // Any failure here is a token/response we refused to trust: count it, it is a security signal.
+    metric("CallbackRejected", 1, { requestId: req.requestId, reason: err.message });
+    if (pending?.returnTo) {
+      log("error", "callback rejected", { requestId: req.requestId, error: err.message });
+      return res.redirect(withParams(pending.returnTo, { error: "server_error", state: pending.clientState }));
+    }
     next(err);
   }
 });
 
 app.get("/sign-out", async (req, res, next) => {
   try {
+    const returnTo = checkReturnTo(req.query.return_to);
     const idToken = req.session.user?.idToken;
     const state = randomUUID();
-    req.session.destroy(async () => {
-      res.clearCookie("experiment.sid");
-      if (!idToken) return res.redirect(paths.signedOut);
-      // Must also end the One Login session: its cookie is persistent.
-      res.redirect(await buildLogoutUrl(idToken, state));
+    if (returnTo) await kv.put(`logout#${state}`, { returnTo }, 600);
+    req.session.destroy(async (err) => {
+      try {
+        if (err) throw err;
+        res.clearCookie("experiment.sid");
+        if (!idToken) return res.redirect(returnTo ?? paths.signedOut);
+        // Must also end the One Login session: its cookie is persistent.
+        res.redirect(await buildLogoutUrl(idToken, state));
+      } catch (e) {
+        next(e);
+      }
     });
   } catch (err) {
     next(err);
   }
 });
 
-app.get(paths.signedOut, (req, res) =>
-  res.send(page("Signed out", '<p id="signed-out">You have signed out of this service and GOV.UK One Login.</p><p><a href="/">Start again</a></p>', req))
-);
+app.get(paths.signedOut, async (req, res, next) => {
+  try {
+    const pendingLogout = typeof req.query.state === "string" ? await kv.take(`logout#${req.query.state}`) : undefined;
+    if (pendingLogout?.returnTo) return res.redirect(pendingLogout.returnTo);
+    res.send(page("Signed out", '<p id="signed-out">You have signed out of this service and GOV.UK One Login.</p><p><a href="/">Start again</a></p>', req));
+  } catch (err) {
+    next(err);
+  }
+});
 
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, _next) => {
-  console.error(err);
-  res.status(500).send(page("Something went wrong", `<p class="err" id="error">${esc(err.message)}</p><p><a href="/">Start again</a></p>`, req));
+  const status = err.status === 400 ? 400 : 500;
+  log("error", "request failed", { requestId: req.requestId, path: req.path, status, error: err.message, stack: err.stack });
+  res
+    .status(status)
+    .send(page(status === 400 ? "Bad request" : "Something went wrong", `<p class="err" id="error">${esc(err.message)}</p><p>Reference: <code>${esc(req.requestId)}</code></p><p><a href="/">Start again</a></p>`, req));
 });
 
-await getOidcConfig(); // fail fast if discovery/keys are wrong
+try {
+  await getOidcConfig(); // fail fast if discovery/keys are wrong
+} catch (err) {
+  // Locally: crash so you notice. On Lambda: stay up (health check still answers) and retry
+  // discovery on the next sign-in, so a One Login blip does not take the service down.
+  if (!onLambda) throw err;
+  log("error", "OIDC discovery failed at startup; will retry on demand", { error: err.message });
+}
 app.listen(config.port, () => {
-  console.log(`Relying party on ${config.baseUrl} -> issuer ${config.issuer} (client ${config.clientId})`);
+  log("info", "started", { baseUrl: config.baseUrl, issuer: config.issuer, clientId: config.clientId, store: kv.kind });
 });

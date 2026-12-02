@@ -1,0 +1,105 @@
+# main -> CI -> deploy dev -> end-to-end tests against the deployed service -> roll back on failure.
+# integration is deployed only by hand (Run workflow) and needs approval (GitHub Environment).
+name: Deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy
+        type: choice
+        options: [dev, integration]
+        default: dev
+
+concurrency:
+  group: deploy-${{ github.event.inputs.environment || 'dev' }}
+  cancel-in-progress: false # never interrupt a Terraform apply
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ github.event.inputs.environment || 'dev' }}
+    permissions:
+      contents: read
+      id-token: write # GitHub OIDC -> AWS role, no stored AWS keys
+    env:
+      ENV_NAME: ${{ github.event.inputs.environment || 'dev' }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      SIMULATOR_ECR_URL: ${{ vars.SIMULATOR_ECR_URL }}
+      ALERT_EMAILS: ${{ vars.ALERT_EMAILS }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.17"
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-${{ github.run_id }}
+
+      - name: Remember the live version (for rollback)
+        id: before
+        run: |
+          fn="govuk-ol-$ENV_NAME-app"
+          v=$(aws lambda get-alias --function-name "$fn" --name live --query FunctionVersion --output text 2>/dev/null || true)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Live version before deploy: ${v:-none (first deploy)}"
+
+      - name: Terraform plan and apply
+        run: bash scripts/aws/deploy.sh "$ENV_NAME"
+
+      - name: Read outputs
+        id: out
+        run: |
+          echo "app_url=$(jq -r .app_url.value dist/outputs-$ENV_NAME.json)" >> "$GITHUB_OUTPUT"
+          echo "dashboard=$(jq -r .dashboard_url.value dist/outputs-$ENV_NAME.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test
+        run: |
+          url="${{ steps.out.outputs.app_url }}"
+          for i in $(seq 10); do curl -sf "$url/healthz" && break; sleep 3; done
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$url/sign-in")
+          [ "$code" = "302" ] || { echo "/sign-in returned $code, expected 302"; exit 1; }
+
+      - name: End-to-end tests against the deployed service (simulator environments)
+        if: env.ENV_NAME == 'dev'
+        env:
+          BASE_URL: ${{ steps.out.outputs.app_url }}
+          SIGV4: "1"
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run test:e2e
+          npm run test:handoff
+
+      - name: Roll back to the previous version
+        if: failure() && steps.before.outputs.version != '' && steps.before.outputs.version != 'None'
+        run: |
+          aws lambda update-alias --function-name "govuk-ol-$ENV_NAME-app" --name live \
+            --function-version "${{ steps.before.outputs.version }}"
+          echo "::error::Deploy failed its tests - rolled the app back to version ${{ steps.before.outputs.version }}. Infrastructure changes (if any) remain; fix forward or re-run an earlier commit."
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### $ENV_NAME"
+            echo "- App: ${{ steps.out.outputs.app_url }}"
+            echo "- Dashboard: ${{ steps.out.outputs.dashboard }}"
+          } >> "$GITHUB_STEP_SUMMARY"

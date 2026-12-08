@@ -2,7 +2,7 @@
 // from the technical documentation. Guide step references are in comments.
 import * as client from "openid-client";
 import { createRemoteJWKSet, importPKCS8, jwtVerify } from "jose";
-import { config, paths } from "./config.js";
+import { config } from "./config.js";
 
 // Cached JWKS; jose re-fetches automatically when it sees an unknown kid (key rotation).
 let jwks;
@@ -56,7 +56,7 @@ export async function getOidcConfig() {
     new URL(config.issuer),
     config.clientId,
     // One Login signs ID tokens with ES256 by default (RS256 only if configured).
-    { id_token_signed_response_alg: "ES256" },
+    { id_token_signed_response_alg: config.idTokenAlg },
     // Token endpoint auth: private_key_jwt. Builds the client_assertion with
     // iss=sub=client_id, aud, jti, iat, exp as the docs require.
     client.PrivateKeyJwt(privateKey),
@@ -75,7 +75,7 @@ export async function buildAuthorizeUrl(journeyName) {
   const params = {
     response_type: "code",
     scope: config.scopes,
-    redirect_uri: config.baseUrl + paths.callback,
+    redirect_uri: config.redirectUri,
     state,
     nonce,
     vtr: JSON.stringify([journey.vtr]),
@@ -102,7 +102,7 @@ export async function handleCallback(currentUrl, pending) {
   // directly from the token endpoint (allowed by OIDC Core 3.1.3.7). One Login's docs
   // say you MUST verify it, so do it explicitly against jwks_uri, selecting the key by kid.
   await jwtVerify(tokens.id_token, getJwks(cfg), {
-    algorithms: ["ES256"],
+    algorithms: [config.idTokenAlg],
     issuer: cfg.serverMetadata().issuer,
     audience: config.clientId,
   });
@@ -122,7 +122,7 @@ export async function buildLogoutUrl(idToken, state) {
   const cfg = await getOidcConfig();
   return client.buildEndSessionUrl(cfg, {
     id_token_hint: idToken,
-    post_logout_redirect_uri: config.baseUrl + paths.signedOut,
+    post_logout_redirect_uri: config.postLogoutRedirectUri,
     state,
   }).href;
 }

@@ -25,8 +25,9 @@ npm run test:security   # injects 13 bad-token scenarios via the simulator; all 
 
 ```bash
 bash scripts/generate-keys.sh integration
-cp .env.integration.example .env.integration   # set OIDC_CLIENT_ID from the admin tool
-npm run dev:int
+cp .env.integration.example .env.integration   # fill in from the client's admin tool page
+npm run check:int   # proves client ID, redirect URL and key are accepted by real One Login
+npm run dev:int     # then sign in for real at http://localhost:8080
 ```
 
 ## Layout

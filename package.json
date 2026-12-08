@@ -4,15 +4,18 @@
   "private": true,
   "description": "Minimal GOV.UK One Login relying party for experimentation (simulator + integration environment)",
   "type": "module",
-  "engines": { "node": ">=22.11.0" },
+  "engines": {
+    "node": ">=22.11.0"
+  },
   "scripts": {
     "keys": "bash scripts/generate-keys.sh",
     "simulator": "bash scripts/start-simulator.sh",
     "dev:sim": "node --env-file=.env.simulator --watch src/server.js",
-    "dev:int": "node --env-file=.env.integration --watch src/server.js",
+    "dev:int": "NODE_USE_ENV_PROXY=1 node --env-file=.env.integration --watch src/server.js",
     "start:sim": "node --env-file=.env.simulator src/server.js",
     "test:e2e": "node test/e2e.mjs",
-    "test:security": "bash scripts/test-security.sh"
+    "test:security": "bash scripts/test-security.sh",
+    "check:int": "NODE_USE_ENV_PROXY=1 node --env-file=.env.integration scripts/check-integration.mjs"
   },
   "dependencies": {
     "express": "^5.1.0",

@@ -3,7 +3,7 @@
 How to put the prototype on the web so anyone with the password can try the real GOV.UK One Login journey from a link. It still uses the One Login **integration** (test) environment.
 
 > [!NOTE]
-> **Why not GitHub Pages?** Pages only serves fixed files. The prototype has to run on a server because One Login requires it to prove itself with a **private key** when it collects the sign-in result, and that key must never be in a web page. GitHub Pages is fine for the [walkthrough page](https://claude.ai/artifact/Ufd1S9NKceUv6HreoGGix9); the prototype needs a Node host.
+> **Why not GitHub Pages?** Pages only serves fixed files. The prototype has to run on a server because One Login requires it to prove itself with a **private key** when it collects the sign-in result, and that key must never be in a web page. GitHub Pages does host the [walkthrough page](https://digipete.github.io/govuk-one-login-experiment/), which is static; the prototype needs a Node host.
 
 The repo includes a [`render.yaml`](../render.yaml) for **[Render](https://render.com)**. Render runs Node, deploys from this GitHub repo, keeps secrets out of the code and gives the service an `https://` address. The app has no Render-specific code: any Node 22 host works with the same environment variables.
 

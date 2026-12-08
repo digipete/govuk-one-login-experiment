@@ -39,9 +39,9 @@ many copies of the app at once, so everything that must survive between requests
 
 | | `dev` | `integration` |
 |---|---|---|
-| Identity provider | GOV.UK One Login **simulator**, hosted next to the app | Real [One Login integration](https://docs.sign-in.service.gov.uk/) |
+| Identity provider | Real [One Login integration](https://docs.sign-in.service.gov.uk/), client **assent** (set `use_simulator = true` to use the hosted simulator instead) | Real One Login integration |
 | Deployed | Automatically on every merge to `main` | By hand: *Actions → Deploy → Run workflow*, with approval |
-| Post-deploy tests | Full sign-in, identity, sign-out and front-end handoff in a real browser | Health and redirect smoke test |
+| Post-deploy tests | Health and redirect smoke test (full browser tests run only against the simulator) | Health and redirect smoke test |
 | Settings | [infra/envs/dev.tfvars](../infra/envs/dev.tfvars) | [infra/envs/integration.tfvars](../infra/envs/integration.tfvars) |
 
 Production is deliberately not here yet. See *Phase 3* in [SETUP-GUIDE.md](SETUP-GUIDE.md).
@@ -123,7 +123,8 @@ You need: an admin login to the target AWS account, [Terraform ≥ 1.10](https:/
    It prints four values for the next step.
 3. **Configure GitHub** (*Settings* of the repository):
    - *Environments* → create `dev`. Create `integration` and add yourself under **Required reviewers**. Optionally restrict both to the `main` branch.
-   - *Secrets and variables → Actions → Variables* → add `AWS_DEPLOY_ROLE_ARN`, `AWS_REGION`, `TF_STATE_BUCKET` and `SIMULATOR_ECR_URL` from step 2, and `ALERT_EMAILS` (comma-separated).
+   - *Secrets and variables → Actions → Variables* → add `AWS_DEPLOY_ROLE_ARN` from step 2 (the only one required). Optional: `AWS_REGION` (default `eu-west-2`), `TF_STATE_BUCKET`, `SIMULATOR_ECR_URL`, and `ALERT_EMAILS` (comma-separated) for alarm emails.
+   - After the first deploy, the workflow run's summary page lists the redirect URL, post-logout URL, landing page URL and public key to add to **assent** in the admin tool. Replacing assent's public key with this one means a laptop using another key stops working until you switch back.
 4. **Deploy dev.** Either merge to `main`, or from the laptop:
    ```bash
    AWS_PROFILE=newacct ALERT_EMAILS=you@example.com bash scripts/aws/deploy.sh dev

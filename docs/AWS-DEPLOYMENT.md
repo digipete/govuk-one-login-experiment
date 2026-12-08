@@ -139,7 +139,7 @@ You need: an admin login to the target AWS account, [Terraform ≥ 1.10](https:/
    ```bash
    terraform -chdir=infra/service output
    ```
-   Run `scripts/aws/deploy.sh integration` with `PLAN_ONLY=1` first if needed. You need `callback_url`, `post_logout_redirect_url` and `rp_public_key_pem`.
+   Run `scripts/aws/deploy.sh integration` with `PLAN_ONLY=1` first if needed. You need `callback_url`, `post_logout_redirect_url` and `rp_public_key_pem`. For identity proving, also set assent's *Landing page URL* to the app URL followed by `/return` (see [USER-JOURNEY.md](USER-JOURNEY.md)).
 3. Register them in the [One Login admin tool](https://admin.sign-in.service.gov.uk/). See Phase 2 of [SETUP-GUIDE.md](SETUP-GUIDE.md).
 4. Put the client ID in [infra/envs/integration.tfvars](../infra/envs/integration.tfvars), merge, and deploy integration again.
 

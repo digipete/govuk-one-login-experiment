@@ -56,13 +56,14 @@ In the [One Login admin tool](https://admin.sign-in.service.gov.uk/register/ente
 
 - **Redirect URLs:** add `https://<your-service>.onrender.com/oidc/authorization-code/callback`
 - **Post-logout redirect URLs:** add `https://<your-service>.onrender.com/signed-out`
+- **Landing page URL** (identity proving only): `https://<your-service>.onrender.com/return`
 - **Public key:** if you're using a new key, paste its public half (`keys/integration_public_key.pem`) and select **Confirm**
 
 Keep the `localhost` URLs too if you still want to run it on a laptop.
 
 ### 5. Try it
 
-Open the service address, enter the prototype username and password, and select **Sign in with GOV.UK One Login**. The first time, create a test GOV.UK One Login account with an email you can read.
+Open the service address, enter the prototype username and password, and select **Start now**. The first time, create a test GOV.UK One Login account with an email you can read. To prove an identity, use One Login's test identities: see [USER-JOURNEY.md](USER-JOURNEY.md).
 
 If something fails, the service's **Logs** in Render show the reason. See [Troubleshooting](SETUP-GUIDE.md#troubleshooting-what-we-hit) in the setup guide.
 

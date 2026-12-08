@@ -45,6 +45,8 @@ jobs:
         run: npm run test:e2e
       - name: Front-end handoff contract
         run: npm run test:handoff
+      - name: User journey (start page to confirmation, problems, in-person return)
+        run: npm run test:journey
       - name: Security (13 bad-token scenarios must all be rejected)
         run: npm run test:security
       - name: Logs on failure

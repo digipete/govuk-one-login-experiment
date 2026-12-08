@@ -82,6 +82,9 @@ const postLogoutRedirectUri = process.env.OIDC_POST_LOGOUT_REDIRECT_URI ?? `${ba
 
 export const config = {
   envName,
+  // What the user-facing pages call the service, and where users manage their One Login.
+  serviceName: process.env.SERVICE_NAME ?? "Assent",
+  accountUrl: process.env.ONE_LOGIN_ACCOUNT_URL ?? "https://home.integration.account.gov.uk/",
   port: Number(process.env.PORT ?? 8080),
   baseUrl,
   isHttps,

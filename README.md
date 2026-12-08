@@ -4,6 +4,8 @@ A minimal, readable relying party (Node 22, Express, `openid-client` v6, `jose`)
 
 **Read the guide first:** the [team page](https://claude.ai/artifact/Bp7sX7cp2DqQZqChCaps7w) (private until shared with you; ask the owner for access) or the same content in [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md). It has the step-by-step guide, the decisions you need to make, and who we depend on.
 
+**Try it as a user:** the app's home page is a user-facing service (start page → sign in → prove identity → check details → confirmation, plus the error pages). [docs/USER-JOURNEY.md](docs/USER-JOURNEY.md) explains how to test it with One Login's test identities. The developer view with raw claims is at `/developer`.
+
 **See the user's journey:** the [plain-English walkthrough](https://digipete.github.io/govuk-one-login-experiment/) of signing in and proving your identity, screen by screen. It's published from [`docs/index.html`](docs/index.html) with GitHub Pages.
 
 ## Quick start (simulator)
@@ -19,7 +21,8 @@ open http://localhost:8080
 Tests (both servers running):
 
 ```bash
-npm run test:e2e        # sign in -> prove identity -> sign out, in headless Chromium (needs Playwright)
+npm run test:e2e        # developer view: sign in -> prove identity -> sign out, in headless Chromium
+npm run test:journey    # user-facing pages: happy path, return code, cancel, timeout, in-person return
 npm run test:security   # injects 13 bad-token scenarios via the simulator; all must be rejected
 npm run test:handoff    # front-end contract: return_to, single-use code, internal API
 ```

@@ -1,0 +1,90 @@
+# The user journey: testing Assent as a member of the public
+
+The prototype's home page is now a **user-facing service**: the pages someone sees when they use a service connected to GOV.UK One Login. There are no tokens, claims or JSON on these pages. The developer view with raw claims is still there at **`/developer`** (linked in the footer).
+
+The pages follow the GOV.UK Design System's look and One Login's guidance. They don't use the GOV.UK crown, logotype or Transport font, because those are only for services on gov.uk. A "Prototype" banner on every page says it isn't a real service.
+
+## The pages
+
+```mermaid
+flowchart TD
+    A["/ Start page"] -->|Start now| OL1{{"GOV.UK One Login<br>sign in or create account (Cl.Cm)"}}
+    OL1 --> B["/account<br>You need to prove your identity"]
+    B -->|Prove your identity| C["/prove-your-identity<br>what you'll need, app / online / Post Office"]
+    C -->|Continue| OL2{{"GOV.UK One Login<br>prove identity (Cl.Cm.P2)"}}
+    OL2 -->|identity proven| D["/check-details<br>name, date of birth, address"]
+    D -->|Confirm and continue| E["/confirmation<br>You've proved your identity"]
+    OL2 -->|returnCode| F["/identity-not-confirmed"]
+    OL1 & OL2 -->|"access_denied (stopped, lost session, failed)"| G["You did not finish"]
+    P["Post Office result email"] --> R["/return (LandingPageUrl)"]
+    R --> OL3{{"One Login (Cl.Cm, no password needed)"}} --> S["/identity-check-result"] -->|Continue| OL2
+```
+
+| Page | What the user sees | When |
+|---|---|---|
+| `/` | Start page: what the service is for, what you need, **Start now** | Always |
+| `/account` | "You've signed in" or "Welcome, *name*", with a prompt to prove identity if not done yet | After sign-in |
+| `/prove-your-identity` | What you'll need and the three ways to do it (ID Check app, online, Post Office) | Before going to One Login |
+| `/check-details` | Name, date of birth and address from One Login, with **Confirm and continue** | Identity proven |
+| `/confirmation` | Green panel "You've proved your identity" with a reference number | Details confirmed |
+| `/identity-not-confirmed` | "We could not confirm your identity", what to do next; return codes are under *Technical details (for testers)* | One Login sent a `returnCode` |
+| *You did not finish* | Stopped part way, lost session or switched browser; **Try again** | `?error=access_denied` |
+| *Service unavailable* | "You cannot use Assent at the moment" | `?error=unauthorized_client` (client deactivated) |
+| `/session-expired` | "Your session has timed out", **Sign in again** | No sign-in in progress, or no session on a signed-in page |
+| `/return` | Starts sign-in, then shows `/identity-check-result` "Get the result of your identity check" | One Login's in-person return link |
+| `/signed-out` | "You have signed out" of Assent and GOV.UK One Login | After **Sign out** |
+
+A returning user is recognised: their proven identity is kept against our own user ID (never One Login's `sub`), so the next sign-in goes straight to "Welcome, *name*".
+
+## Test it with One Login's test identities
+
+These steps use the real One Login **integration** environment, so you go through One Login's real screens. Follow One Login's guide, [Using the integration environment for end-to-end testing](https://docs.sign-in.service.gov.uk/test-your-integration/using-integration-for-testing/).
+
+### Before you start (dependencies)
+
+| What | Who | How |
+|---|---|---|
+| **Test identities** (test user data, including security question answers) and **return code guidance** | GOV.UK One Login onboarding team | Email [govuk-one-login@digital.cabinet-office.gov.uk](mailto:govuk-one-login@digital.cabinet-office.gov.uk?subject=Request%20for%20GOV.UK%20One%20Login%20test%20user%20details%20and%20return%20code%20guidance) with assent's client ID (`Gvm_BfObaUztxJi4DaPnjYtm1Fg`) |
+| **Identity proving switched on** for assent | You | Admin tool → assent → *Prove user's identities*. The `coreIdentityJWT`, `address` and `returnCode` claims must be allowed |
+| **Landing page URL** (for the Post Office journey) | You | Admin tool → assent → *Landing page URL* → `https://<your host>/return` (or `http://localhost:8080/return` locally) |
+| An email address you can read | Each tester | One Login emails a 6-digit code. Gmail users can add `+1`, `+2`… for extra accounts, for example `you+1@gmail.com` |
+
+Never use real personal details. One Login's terms for the integration environment say to use only the example data they provide.
+
+### Where to run it
+
+- **On your laptop:** `npm run dev:int`, then open <http://localhost:8080>.
+- **Hosted:** on Render (see [HOSTING.md](HOSTING.md)) or the AWS `integration` environment (see [AWS-DEPLOYMENT.md](AWS-DEPLOYMENT.md)). The AWS `dev` environment uses the One Login *simulator*, which skips One Login's screens. It's good for checking the pages, but not for test identities.
+
+### Script for a successful identity journey
+
+1. Go to the start page and select **Start now**.
+2. Select **Create a GOV.UK One Login** and enter your email address.
+3. Enter the 6-digit code from the email "Your security code for your GOV.UK One Login".
+4. Create a password, choose how to get security codes, then select **Continue**.
+5. Back in Assent, on "You need to prove your identity", select **Prove your identity**, then **Continue**.
+6. At One Login, select **Continue**. When asked if you have photo ID, select **Yes**. Select **Yes, I am on a computer or tablet**, then **I don't have either of these** for the smartphone question.
+7. Choose **UK photocard driving licence** or **UK passport** and enter the document details from a **test identity**.
+8. Enter the test identity's postcode, find the address, and enter the year they started living there.
+9. Confirm the details, then answer the security questions from the test identity. You must get at least 3 right and no more than 1 wrong.
+10. Back in Assent, check that **Check your details** shows the test identity's name, date of birth and address. Select **Confirm and continue**.
+11. You should see **You've proved your identity**. Select **Sign out**.
+
+### Unhappy paths to try
+
+| Try this | Expected in Assent |
+|---|---|
+| At step 7, enter a wrong date of birth or document number, then **Prove your identity another way** → **Continue** | *We could not confirm your identity*, with a return code under *Technical details*. Because Assent asks for the `returnCode` claim, One Login sends a code rather than `access_denied` |
+| Close the tab at One Login, then go back to the start page and **Start now** | One Login resumes, or Assent shows *You did not finish* with **Try again** |
+| Wait more than an hour after signing in, or press Back after signing in and reload the callback | *Your session has timed out* |
+| Sign out, then sign in again with the same account | Straight to *Welcome, name*: you're recognised and don't prove your identity again |
+
+Ask the One Login team what each return code letter means. The meanings aren't published, so keep them off user-facing pages.
+
+### The Post Office (in-person) journey
+
+You can't run the real in-person journey in integration. One Login provides the [f2f-test tool](https://github.com/govuk-one-login/onboarding-examples/blob/main/tools/f2f-test/README.md) to simulate the return. To check the pages, open `/return`: you're signed in, see *Get the result of your identity check*, and **Continue** collects the result.
+
+## Automated tests
+
+`npm run test:journey` (simulator) walks every page above. It uses the simulator's `/config` to play a brand-new user, a failed check (`returnCode` `C`), a cancelled journey, an expired session and an in-person return. It runs in CI on every pull request and push to `main`.

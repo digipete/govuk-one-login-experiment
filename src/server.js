@@ -9,6 +9,7 @@ import { kv, KvSessionStore } from "./store.js";
 import { log, metric, requestLogger } from "./log.js";
 import { issueHandoffCode, linkUser, saveProfile } from "./users.js";
 import { internalApi } from "./internal-api.js";
+import { errorPage, problemPage, serviceDestination, serviceRoutes, sessionExpiredPage, signedOutPage } from "./service.js";
 
 const SESSION_MS = 60 * 60 * 1000; // Docs: One Login's own session lasts 1 hour; keep ours no longer.
 const MemoryStore = createMemoryStore(session);
@@ -82,7 +83,7 @@ function page(title, body, req) {
  pre{background:#f3f2f1;padding:12px;overflow-x:auto;font-size:.85rem}
  .err{border-left:5px solid #d4351c;padding:8px 12px} .ok{border-left:5px solid #00703c;padding:8px 12px}
 </style></head><body>
-<header><strong>One Login experiment</strong>${signedIn ? '<a href="/sign-out" id="sign-out">Sign out</a>' : ""}</header>
+<header><strong>One Login experiment: developer view</strong><span><a href="/">User view</a>${signedIn ? ' &middot; <a href="/sign-out" id="sign-out">Sign out</a>' : ""}</span></header>
 <main><h1>${esc(title)}</h1>${body}</main></body></html>`;
 }
 
@@ -118,7 +119,8 @@ function withParams(base, params) {
   return url.href;
 }
 
-app.get("/", (req, res) => {
+// Developer view: raw claims, for the team. The user-facing service is in service.js.
+app.get("/developer", (req, res) => {
   const u = req.session.user;
   const body = u
     ? `<p class="ok">Signed in. Our internal user ID: <code id="user-id">${esc(u.userId)}</code></p>
@@ -132,11 +134,14 @@ app.get("/", (req, res) => {
   res.send(page(u ? "You are signed in" : "Start", body, req));
 });
 
-async function startJourney(req, res, journey) {
+// flow: "developer" (this page), "service" (the user-facing pages) or a separate front end (return_to).
+async function startJourney(req, res, journey, { flow = "developer", inPersonReturn = false } = {}) {
   const returnTo = checkReturnTo(req.query.return_to);
   const clientState = checkClientState(req.query.state);
   const pending = await buildAuthorizeUrl(journey);
-  req.session.pending = { state: pending.state, nonce: pending.nonce, vtr: pending.vtr, journey, returnTo, clientState };
+  req.session.pending = {
+    state: pending.state, nonce: pending.nonce, vtr: pending.vtr, journey, returnTo, clientState, flow, inPersonReturn,
+  };
   req.session.save((err) => (err ? res.status(500).end() : res.redirect(pending.url)));
 }
 
@@ -159,11 +164,15 @@ app.get(paths.callback, async (req, res, next) => {
       if (pending?.returnTo) {
         return res.redirect(withParams(pending.returnTo, { error: String(req.query.error), state: pending.clientState }));
       }
+      if (pending?.flow === "service") {
+        return res.status(400).send(problemPage(req, String(req.query.error), req.query.error_description));
+      }
       return res.status(400).send(
         page("Sign in failed", `<p class="err" id="error">${esc(req.query.error)}: ${esc(req.query.error_description ?? "")}</p><p><a href="/">Start again</a></p>`, req)
       );
     }
-    if (!pending) throw new Error("No pending authorisation request in session (expired or replayed callback)");
+    // No sign-in in progress: the session expired, or the user went back and replayed the callback.
+    if (!pending) return res.status(400).send(sessionExpiredPage(req));
     const currentUrl = new URL(req.originalUrl, config.baseUrl);
     const { tokens, idClaims, userinfo } = await handleCallback(currentUrl, pending);
     const linked = await linkUser(idClaims.sub);
@@ -185,16 +194,23 @@ app.get(paths.callback, async (req, res, next) => {
       }
     }
     metric("SignInCompleted", 1, { requestId: req.requestId, journey: pending.journey });
-    await saveProfile(linked.userId, { idClaims, userinfo, identity });
+    const profile = await saveProfile(linked.userId, { idClaims, userinfo, identity });
 
-    const user = { ...linked, idClaims, userinfo, idToken: tokens.id_token, identity, returnCodes };
+    const user = {
+      ...linked, idClaims, userinfo, idToken: tokens.id_token, returnCodes,
+      // The profile keeps an identity proven earlier, so a returning user is recognised.
+      identity: identity ?? profile.identity ?? undefined,
+      identityAt: profile.identity?.verifiedAt,
+    };
     const destination = pending.returnTo
       ? withParams(pending.returnTo, {
           code: await issueHandoffCode(linked.userId),
           state: pending.clientState,
           ...(returnCodes ? { identity_error: "not_proven" } : {}),
         })
-      : "/";
+      : pending.flow === "service"
+        ? serviceDestination({ journey: pending.journey, inPersonReturn: pending.inPersonReturn, returnCodes })
+        : "/developer";
     // Rotate the session ID on sign-in to prevent session fixation.
     req.session.regenerate((err) => {
       if (err) return next(err);
@@ -238,19 +254,20 @@ app.get(paths.signedOut, async (req, res, next) => {
   try {
     const pendingLogout = typeof req.query.state === "string" ? await kv.take(`logout#${req.query.state}`) : undefined;
     if (pendingLogout?.returnTo) return res.redirect(pendingLogout.returnTo);
-    res.send(page("Signed out", '<p id="signed-out">You have signed out of this service and GOV.UK One Login.</p><p><a href="/">Start again</a></p>', req));
+    res.send(signedOutPage(req));
   } catch (err) {
     next(err);
   }
 });
 
+// The user-facing service: start page, account, prove identity, check details, problems.
+app.use(serviceRoutes({ startJourney }));
+
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, _next) => {
   const status = err.status === 400 ? 400 : 500;
   log("error", "request failed", { requestId: req.requestId, path: req.path, status, error: err.message, stack: err.stack });
-  res
-    .status(status)
-    .send(page(status === 400 ? "Bad request" : "Something went wrong", `<p class="err" id="error">${esc(err.message)}</p><p>Reference: <code>${esc(req.requestId)}</code></p><p><a href="/">Start again</a></p>`, req));
+  res.status(status).send(errorPage(req, err.message, req.requestId));
 });
 
 try {

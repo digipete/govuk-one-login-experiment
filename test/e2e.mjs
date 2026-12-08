@@ -22,7 +22,7 @@ const step = async (name, fn) => {
 };
 
 try {
-  await page.goto(BASE);
+  await page.goto(`${BASE}/developer`);
   await page.click("#sign-in");
 
   if (process.env.EXPECT_ERROR === "verify") {

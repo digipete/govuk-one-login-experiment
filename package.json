@@ -17,6 +17,7 @@
     "test:security": "bash scripts/test-security.sh",
     "start:sim:dynamo": "node --env-file=.env.simulator --env-file=.env.dynamo-local src/server.js",
     "test:handoff": "node test/handoff.mjs",
+    "test:journey": "node test/journey.mjs",
     "package:lambda": "bash scripts/package-lambda.sh",
     "check:int": "NODE_USE_ENV_PROXY=1 node --env-file=.env.integration scripts/check-integration.mjs"
   },

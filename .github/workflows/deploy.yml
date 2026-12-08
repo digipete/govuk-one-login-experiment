@@ -38,6 +38,19 @@ jobs:
       SIMULATOR_ECR_URL: ${{ vars.SIMULATOR_ECR_URL }}
       ALERT_EMAILS: ${{ vars.ALERT_EMAILS }}
     steps:
+      # Fail fast with instructions, rather than deep inside the AWS login step.
+      - name: Check the AWS settings are in GitHub
+        env:
+          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          SIMULATOR_ECR_URL_CHECK: ${{ vars.SIMULATOR_ECR_URL }}
+        run: |
+          missing=()
+          for v in AWS_DEPLOY_ROLE_ARN AWS_REGION TF_STATE_BUCKET; do [ -n "${!v}" ] || missing+=("$v"); done
+          [ -n "$SIMULATOR_ECR_URL_CHECK" ] || missing+=("SIMULATOR_ECR_URL")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error title=AWS not configured::Missing GitHub variable(s) for the '$ENV_NAME' environment: ${missing[*]}. Run scripts/aws/bootstrap.sh once, then add them under Settings > Secrets and variables > Actions > Variables (repository level, or on the '$ENV_NAME' Environment). See docs/AWS-DEPLOYMENT.md, step 3."
+            exit 1
+          fi
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:

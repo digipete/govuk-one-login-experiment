@@ -1,6 +1,6 @@
 # How it works, in plain English
 
-A short, non-technical explanation of the pieces that make up the Assent prototype: what each one does, and what we rely on GOV.UK One Login for. Use it to explain the experiment to colleagues who don't need the technical detail.
+A short, non-technical explanation of the pieces that make up the Assent prototype: what each one does, and what we rely on GOV.UK One Login for. Use it to explain the experiment to colleagues who don't need the technical detail. It's also published as a [team page](https://claude.ai/artifact/Tw9XE8JNxpGS7iotRHZBig).
 
 ## The big picture
 

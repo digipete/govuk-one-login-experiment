@@ -2,7 +2,7 @@
 
 A minimal, readable relying party (Node 22, Express, `openid-client` v6, `jose`) that integrates with GOV.UK One Login. It covers sign-in (`Cl.Cm`), identity proving (`Cl.Cm.P2`) with core identity JWT validation, and logout. It runs locally against the official One Login simulator and switchess to the integration environment by changing one env file.
 
-**New to this? Start here:** [How it works, in plain English](docs/HOW-IT-WORKS.md) explains what each part does (the pages people see, the part in AWS, and what GOV.UK One Login does for us), with no technical detail.
+**New to this? Start here:** [How it works, in plain English](docs/HOW-IT-WORKS.md) (also as a [team page](https://claude.ai/artifact/Tw9XE8JNxpGS7iotRHZBig), visible once it is shared with you) explains what each part does (the pages people see, the part in AWS, and what GOV.UK One Login does for us), with no technical detail.
 
 **Read the guide first:** the [team page](https://claude.ai/artifact/Bp7sX7cp2DqQZqChCaps7w) (private until shared with you; ask the owner for access) or the same content in [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md). It has the step-by-step guide, the decisions you need to make, and who we depend on.
 

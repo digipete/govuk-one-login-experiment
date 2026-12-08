@@ -1,0 +1,93 @@
+# How it works, in plain English
+
+A short, non-technical explanation of the pieces that make up the Assent prototype: what each one does, and what we rely on GOV.UK One Login for. Use it to explain the experiment to colleagues who don't need the technical detail.
+
+## The big picture
+
+Think of Assent as a building with a reception desk:
+
+- **GOV.UK One Login** is the government's ID checking office down the road. It checks who people are, so we don't have to.
+- **Our service** is our own building: the pages people see, and the staff behind them who deal with One Login.
+- **AWS (Amazon Web Services)** is the landlord: it provides the building, the electricity and the locks, and we pay for what we use.
+
+```mermaid
+flowchart LR
+    U["👤 Member of the public<br>(any browser)"]
+    subgraph OURS["Our service (runs in AWS)"]
+        FE["Pages people see<br>start, account, check your details"]
+        BE["Behind the scenes<br>talks to One Login, keeps track of who's signed in"]
+    end
+    OL["🏛️ GOV.UK One Login<br>sign-in and identity checks"]
+    U <--> FE
+    FE <--> BE
+    BE <--> OL
+    U <-.->|"signs in and proves identity<br>on One Login's own pages"| OL
+```
+
+## 1. The front end: what people see
+
+These are the web pages someone uses in their browser:
+
+- **Start page.** What the service is for, what you'll need, and a **Start now** button.
+- **Your account.** Shows you're signed in, and asks you to prove your identity if you haven't yet.
+- **Prove your identity.** Explains what happens next (photo ID, the app, online or at a Post Office) before sending you to One Login.
+- **Check your details.** Shows your name, date of birth and address, as confirmed by One Login.
+- **Confirmation.** "You've proved your identity", with a reference number.
+- **When things go wrong.** Clear pages for "we could not confirm your identity", "you did not finish", "your session has timed out" and "service unavailable".
+- **Post Office return.** A page that welcomes people back after an in-person identity check.
+- **Journey settings** (for our testers only). Lets us change what we ask One Login for, to try out different set-ups.
+
+The front end never asks for passwords or photo ID itself. Whenever someone needs to sign in or prove who they are, it hands them over to One Login, and they come back when they've finished.
+
+In a real service, these pages could be built by a separate front-end team. The prototype includes a way for a separate front end to plug in (see [FRONTEND-INTEGRATION.md](FRONTEND-INTEGRATION.md)).
+
+## 2. Behind the scenes: the part in AWS
+
+This is the machinery nobody sees. It runs on Amazon Web Services (AWS) in London.
+
+| Piece | What it does, in plain terms | Everyday comparison |
+|---|---|---|
+| **The app** (AWS Lambda) | Our code. It sends people to One Login, checks that what comes back is genuine and hasn't been tampered with, and decides which page to show next. It only runs when someone uses it. | The receptionist, who only clocks on when a visitor arrives |
+| **The front door** (API Gateway) | Gives the service its web address and passes visitors through to the app. | The building's entrance and street address |
+| **The memory** (DynamoDB) | Remembers who is signed in, and our own reference for each person, so returning users are recognised. It never stores passwords. | The visitor book |
+| **The safe** (Secrets Manager) | Holds the secret key that proves to One Login that requests really come from us, plus the prototype's password. | A locked key cabinet |
+| **The monitoring** (CloudWatch) | Records what happened, shows a health dashboard, and emails an alert if something goes wrong. | CCTV and a fire alarm |
+| **The delivery pipeline** (GitHub Actions) | Every time we change the code, it tests the change automatically and, if the tests pass, puts the new version live. If the new version fails its checks, it switches back to the last working one. | A quality check before anything leaves the factory |
+
+There's also a **password on the whole prototype**, so only our team and testers can use it while it's an experiment.
+
+## 3. What we rely on GOV.UK One Login for
+
+One Login does all the hard, sensitive work. We don't build any of this ourselves:
+
+- **Accounts.** Creating a GOV.UK One Login, and email address and password management.
+- **Signing in securely.** Including the 6-digit security codes sent by text message or an authenticator app.
+- **Proving identity.** Checking a passport or driving licence, the GOV.UK ID Check app (face matching), security questions, and in-person checks at a Post Office.
+- **Telling us the result.** Either a confirmed name, date of birth and address, or a code saying the check didn't succeed.
+- **Emails to users.** For example, security codes and "your Post Office result is ready".
+- **Help for users.** One Login's own support for problems with their account or identity check.
+- **Its own pages, in English and Welsh.**
+- **The rules of the road.** What we're allowed to ask for is set in One Login's **admin tool** for our service, called **assent**. It covers which details we can request, whether identity proving is switched on, and which web addresses are allowed.
+
+What this means for us:
+
+- We never see or store anyone's passport, driving licence, photos or passwords.
+- A person can use the same GOV.UK One Login across many government services.
+- If One Login is unavailable, people can't sign in to our service either.
+
+At the moment we use One Login's **integration environment**, a test version that uses made-up test people. Going live would need a separate onboarding with the One Login team.
+
+## Who we depend on
+
+| For | We depend on |
+|---|---|
+| Sign-in and identity checks | The GOV.UK One Login team (service availability, test identities, return code guidance, going live) |
+| Hosting | Amazon Web Services (our AWS account) |
+| Storing and delivering the code | GitHub |
+| Configuration of assent | Our team, in One Login's admin tool |
+
+## Where to find more
+
+- [User journey and testing guide](USER-JOURNEY.md): the pages in detail, and how to test them with One Login's test identities.
+- [Walkthrough page](https://digipete.github.io/govuk-one-login-experiment/): the user's journey, screen by screen.
+- [Setup guide](SETUP-GUIDE.md) and [AWS deployment](AWS-DEPLOYMENT.md): the technical detail.

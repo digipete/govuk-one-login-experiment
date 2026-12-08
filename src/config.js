@@ -49,10 +49,19 @@ if (onLambda && (internalAuth !== "iam" || allowInsecureHttp)) {
 
 const envName = process.env.ENV_NAME ?? "local";
 
+const baseUrl = required("BASE_URL").replace(/\/$/, "");
+// Must match EXACTLY one of the URLs registered for the client in the admin tool.
+const redirectUri = process.env.OIDC_REDIRECT_URI ?? `${baseUrl}/oidc/authorization-code/callback`;
+const postLogoutRedirectUri = process.env.OIDC_POST_LOGOUT_REDIRECT_URI ?? `${baseUrl}/signed-out`;
+
 export const config = {
   envName,
   port: Number(process.env.PORT ?? 8080),
-  baseUrl: required("BASE_URL").replace(/\/$/, ""),
+  baseUrl,
+  redirectUri,
+  postLogoutRedirectUri,
+  // ES256 is One Login's default; RS256 only if the client config says so.
+  idTokenAlg: process.env.OIDC_ID_TOKEN_ALG ?? "ES256",
   sessionSecret,
   issuer: required("OIDC_ISSUER"),
   clientId: required("OIDC_CLIENT_ID"),
@@ -72,7 +81,8 @@ export const config = {
   userAgent: `govuk-one-login-experiment/0.2.0 (${envName})`,
 };
 
+// Routes are derived from the registered URLs so they can never drift apart.
 export const paths = {
-  callback: "/oidc/authorization-code/callback",
-  signedOut: "/signed-out",
+  callback: new URL(redirectUri).pathname,
+  signedOut: new URL(postLogoutRedirectUri).pathname,
 };

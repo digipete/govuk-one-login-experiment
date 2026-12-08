@@ -11,13 +11,14 @@
     "keys": "bash scripts/generate-keys.sh",
     "simulator": "bash scripts/start-simulator.sh",
     "dev:sim": "node --env-file=.env.simulator --watch src/server.js",
-    "dev:int": "node --env-file=.env.integration --watch src/server.js",
+    "dev:int": "NODE_USE_ENV_PROXY=1 node --env-file=.env.integration --watch src/server.js",
     "start:sim": "node --env-file=.env.simulator src/server.js",
     "test:e2e": "node test/e2e.mjs",
     "test:security": "bash scripts/test-security.sh",
     "start:sim:dynamo": "node --env-file=.env.simulator --env-file=.env.dynamo-local src/server.js",
     "test:handoff": "node test/handoff.mjs",
-    "package:lambda": "bash scripts/package-lambda.sh"
+    "package:lambda": "bash scripts/package-lambda.sh",
+    "check:int": "NODE_USE_ENV_PROXY=1 node --env-file=.env.integration scripts/check-integration.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.700.0",

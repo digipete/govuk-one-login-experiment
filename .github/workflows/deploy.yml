@@ -57,6 +57,15 @@ jobs:
         with:
           terraform_version: "~1.17"
           terraform_wrapper: false
+      # For troubleshooting "Not authorized to perform sts:AssumeRoleWithWebIdentity": the role's
+      # trust policy must allow exactly this subject. Prints claims only, never the token.
+      - name: Show the identity GitHub presents to AWS
+        run: |
+          curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" \
+            | jq -r .value \
+            | python3 -c 'import sys,json,base64; p=sys.stdin.read().split(".")[1]; c=json.loads(base64.urlsafe_b64decode(p+"="*(-len(p)%4))); print(json.dumps({k:c.get(k) for k in ["sub","aud","iss","environment","repository"]},indent=1))' \
+            || true
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}

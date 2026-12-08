@@ -30,7 +30,7 @@ resource "aws_secretsmanager_secret" "rp_private_key" {
 }
 resource "aws_secretsmanager_secret_version" "rp_private_key" {
   secret_id     = aws_secretsmanager_secret.rp_private_key.id
-  secret_string = tls_private_key.rp.private_key_pem
+  secret_string = tls_private_key.rp.private_key_pem_pkcs8 # PKCS#8: what jose importPKCS8 accepts
 }
 
 resource "random_password" "session" {

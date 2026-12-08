@@ -1,3 +1,4 @@
+import { createPrivateKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -47,8 +48,11 @@ async function loadPrototypePassword() {
   return process.env.PROTOTYPE_PASSWORD;
 }
 
+// Accept PKCS#1 ("BEGIN RSA PRIVATE KEY") as well as PKCS#8; the signing library needs PKCS#8.
+const toPkcs8 = (pem) => createPrivateKey(pem).export({ type: "pkcs8", format: "pem" });
+
 const [privateKeyPem, sessionSecret, prototypePassword] = await Promise.all([
-  loadPrivateKey(),
+  loadPrivateKey().then(toPkcs8),
   loadSessionSecret(),
   loadPrototypePassword(),
 ]);

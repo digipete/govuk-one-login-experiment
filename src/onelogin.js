@@ -56,7 +56,9 @@ export async function getOidcConfig() {
     new URL(config.issuer),
     config.clientId,
     // One Login signs ID tokens with ES256 by default (RS256 only if configured).
-    { id_token_signed_response_alg: config.idTokenAlg },
+    // openid-client accepts any algorithm One Login advertises; the explicit jwtVerify in
+    // handleCallback then enforces the one chosen (env default, or Journey settings).
+    {},
     // Token endpoint auth: private_key_jwt. Builds the client_assertion with
     // iss=sub=client_id, aud, jti, iat, exp as the docs require.
     client.PrivateKeyJwt(privateKey),
@@ -66,24 +68,46 @@ export async function getOidcConfig() {
   return oidcConfig;
 }
 
-// Step 7: build the /authorize URL. Returns the values we must keep in session.
-export async function buildAuthorizeUrl(journeyName) {
+// The fixed request used by the developer view and the front-end handoff.
+export function defaultRequest(journeyName) {
   const journey = JOURNEYS[journeyName];
+  return { journey: journeyName, scope: config.scopes, vtr: journey.vtr, claims: journey.claims, uiLocales: "en" };
+}
+
+// Step 7: build the /authorize URL. Returns the values we must keep in session.
+// request: { journey, scope, vtr, claims?, uiLocales?, pkce?, idTokenAlg? } (see settings.js)
+export async function buildAuthorizeUrl(request) {
   const cfg = await getOidcConfig();
   const state = client.randomState();
   const nonce = client.randomNonce();
   const params = {
     response_type: "code",
-    scope: config.scopes,
+    scope: request.scope,
     redirect_uri: config.redirectUri,
     state,
     nonce,
-    vtr: JSON.stringify([journey.vtr]),
-    ui_locales: "en",
+    vtr: JSON.stringify([request.vtr]),
   };
-  if (journey.claims) params.claims = JSON.stringify(journey.claims);
+  if (request.uiLocales) params.ui_locales = request.uiLocales;
+  if (request.claims) params.claims = JSON.stringify(request.claims);
+  let codeVerifier;
+  if (request.pkce) {
+    // Needed if the client's configuration enforces PKCE. One Login supports S256 only.
+    codeVerifier = client.randomPKCECodeVerifier();
+    params.code_challenge = await client.calculatePKCECodeChallenge(codeVerifier);
+    params.code_challenge_method = "S256";
+  }
   const url = client.buildAuthorizationUrl(cfg, params);
-  return { url: url.href, state, nonce, vtr: journey.vtr, journeyName };
+  return {
+    url: url.href,
+    state,
+    nonce,
+    vtr: request.vtr,
+    journey: request.journey,
+    codeVerifier,
+    idTokenAlg: request.idTokenAlg ?? config.idTokenAlg,
+    params: { ...params, state: "(random)", nonce: "(random)", code_challenge: params.code_challenge && "(PKCE)" },
+  };
 }
 
 // Steps 8-9: exchange the code and validate the ID token.
@@ -94,6 +118,7 @@ export async function handleCallback(currentUrl, pending) {
   const tokens = await client.authorizationCodeGrant(cfg, currentUrl, {
     expectedState: pending.state,
     expectedNonce: pending.nonce,
+    pkceCodeVerifier: pending.codeVerifier,
     idTokenExpected: true,
   });
   const idClaims = tokens.claims();
@@ -102,7 +127,8 @@ export async function handleCallback(currentUrl, pending) {
   // directly from the token endpoint (allowed by OIDC Core 3.1.3.7). One Login's docs
   // say you MUST verify it, so do it explicitly against jwks_uri, selecting the key by kid.
   await jwtVerify(tokens.id_token, getJwks(cfg), {
-    algorithms: [config.idTokenAlg],
+    // The algorithm set for the client in the admin tool ("ID token signing algorithm").
+    algorithms: [pending.idTokenAlg ?? config.idTokenAlg],
     issuer: cfg.serverMetadata().issuer,
     audience: config.clientId,
   });

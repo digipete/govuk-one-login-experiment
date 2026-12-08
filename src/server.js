@@ -3,7 +3,8 @@ import express from "express";
 import session from "express-session";
 import createMemoryStore from "memorystore";
 import { config, onLambda, paths } from "./config.js";
-import { buildAuthorizeUrl, buildLogoutUrl, CLAIMS, getOidcConfig, handleCallback } from "./onelogin.js";
+import { buildAuthorizeUrl, buildLogoutUrl, CLAIMS, defaultRequest, getOidcConfig, handleCallback } from "./onelogin.js";
+import { authorizeRequest, claimUri, readSettings } from "./settings.js";
 import { verifyCoreIdentity } from "./identity.js";
 import { kv, KvSessionStore } from "./store.js";
 import { log, metric, requestLogger } from "./log.js";
@@ -138,9 +139,12 @@ app.get("/developer", (req, res) => {
 async function startJourney(req, res, journey, { flow = "developer", inPersonReturn = false } = {}) {
   const returnTo = checkReturnTo(req.query.return_to);
   const clientState = checkClientState(req.query.state);
-  const pending = await buildAuthorizeUrl(journey);
+  // The user-facing service asks for what Journey settings say; the rest use the fixed request.
+  const request = flow === "service" && !returnTo ? authorizeRequest(readSettings(req), journey) : defaultRequest(journey);
+  const pending = await buildAuthorizeUrl(request);
   req.session.pending = {
-    state: pending.state, nonce: pending.nonce, vtr: pending.vtr, journey, returnTo, clientState, flow, inPersonReturn,
+    state: pending.state, nonce: pending.nonce, vtr: pending.vtr, journey: pending.journey, codeVerifier: pending.codeVerifier,
+    idTokenAlg: pending.idTokenAlg, params: pending.params, returnTo, clientState, flow, inPersonReturn,
   };
   req.session.save((err) => (err ? res.status(500).end() : res.redirect(pending.url)));
 }
@@ -165,7 +169,7 @@ app.get(paths.callback, async (req, res, next) => {
         return res.redirect(withParams(pending.returnTo, { error: String(req.query.error), state: pending.clientState }));
       }
       if (pending?.flow === "service") {
-        return res.status(400).send(problemPage(req, String(req.query.error), req.query.error_description));
+        return res.status(400).send(problemPage(req, String(req.query.error), req.query.error_description, pending.params));
       }
       return res.status(400).send(
         page("Sign in failed", `<p class="err" id="error">${esc(req.query.error)}: ${esc(req.query.error_description ?? "")}</p><p><a href="/">Start again</a></p>`, req)
@@ -179,6 +183,7 @@ app.get(paths.callback, async (req, res, next) => {
 
     let identity;
     let returnCodes;
+    let identityMissing = false;
     if (pending.journey === "identity") {
       // returnCode is present but EMPTY ([]) on success - only a non-empty list means "not proven".
       const codes = userinfo[CLAIMS.returnCode];
@@ -187,8 +192,17 @@ app.get(paths.callback, async (req, res, next) => {
         metric("IdentityNotProven", 1, { requestId: req.requestId });
       } else if (userinfo[CLAIMS.coreIdentity]) {
         const core = await verifyCoreIdentity(userinfo[CLAIMS.coreIdentity], idClaims.sub);
-        identity = { vot: core.vot, vc: core.vc, address: userinfo[CLAIMS.address] };
+        identity = {
+          vot: core.vot,
+          vc: core.vc,
+          address: userinfo[CLAIMS.address],
+          passport: userinfo[claimUri("passport")],
+          drivingPermit: userinfo[claimUri("drivingPermit")],
+        };
         metric("IdentityProven", 1, { requestId: req.requestId });
+      } else if (pending.flow === "service") {
+        // e.g. coreIdentityJWT not requested, or not allowed for the client: show the tester.
+        identityMissing = true;
       } else {
         throw new Error("Identity journey returned neither coreIdentityJWT nor returnCode");
       }
@@ -197,7 +211,8 @@ app.get(paths.callback, async (req, res, next) => {
     const profile = await saveProfile(linked.userId, { idClaims, userinfo, identity });
 
     const user = {
-      ...linked, idClaims, userinfo, idToken: tokens.id_token, returnCodes,
+      ...linked, idClaims, userinfo, idToken: tokens.id_token, returnCodes, identityMissing,
+      lastRequest: pending.params, lastJourney: pending.journey,
       // The profile keeps an identity proven earlier, so a returning user is recognised.
       identity: identity ?? profile.identity ?? undefined,
       identityAt: profile.identity?.verifiedAt,
@@ -209,7 +224,7 @@ app.get(paths.callback, async (req, res, next) => {
           ...(returnCodes ? { identity_error: "not_proven" } : {}),
         })
       : pending.flow === "service"
-        ? serviceDestination({ journey: pending.journey, inPersonReturn: pending.inPersonReturn, returnCodes })
+        ? serviceDestination({ journey: pending.journey, inPersonReturn: pending.inPersonReturn, returnCodes, identityMissing })
         : "/developer";
     // Rotate the session ID on sign-in to prevent session fixation.
     req.session.regenerate((err) => {

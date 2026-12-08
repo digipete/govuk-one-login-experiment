@@ -104,6 +104,56 @@ try {
   });
   await ctx.close();
 
+  // Journey settings: one request for sign in + identity, with PKCE, then sign-in only.
+  await simConfig({ responseConfiguration: { sub: `urn:fdc:gov.uk:2022:${randomUUID()}` } });
+  ctx = await browser.newContext(creds);
+  page = await ctx.newPage();
+  await step("journey settings: identity in the same request, PKCE on", async () => {
+    await page.goto(`${BASE}/settings`);
+    await page.check("#identity-1"); // single request
+    await page.check("#pkce");
+    await page.click("#save-settings");
+    await page.waitForSelector("#saved");
+    const preview = await page.textContent("#preview");
+    if (!preview.includes("Cl.Cm.P2") || !preview.includes("S256")) throw new Error(`Unexpected preview: ${preview}`);
+  });
+  await step("start goes straight through sign in and identity to check details", async () => {
+    await page.goto(BASE);
+    await page.click("#start");
+    await page.waitForSelector("#full-name", { timeout: 10000 });
+    const panel = await page.textContent("#tester-panel");
+    if (!panel.includes("code_challenge_method")) throw new Error("PKCE not shown as sent");
+    await page.click("#sign-out");
+    await page.waitForSelector("#signed-out", { timeout: 10000 });
+  });
+  await simConfig({ responseConfiguration: { sub: `urn:fdc:gov.uk:2022:${randomUUID()}` } });
+  await step("journey settings: sign in only, no identity", async () => {
+    await page.goto(`${BASE}/settings`);
+    await page.check("#identity-2"); // off
+    await page.uncheck("#pkce");
+    await page.click("#save-settings");
+    await page.goto(`${BASE}/start`);
+    await page.waitForURL(/\/account$/, { timeout: 10000 });
+    if (await page.$("#prove-identity")) throw new Error("Asked to prove identity with identity switched off");
+    await page.click("#sign-out");
+    await page.waitForSelector("#signed-out", { timeout: 10000 });
+  });
+  await step("journey settings: wrong ID token algorithm is refused, with a hint", async () => {
+    await page.goto(`${BASE}/settings`);
+    await page.check("#idTokenAlg-1"); // RS256; the simulator signs with ES256
+    await page.click("#save-settings");
+    await page.goto(`${BASE}/start`);
+    await expectH1("Sorry, there is a problem");
+    const text = await page.textContent("main");
+    if (!text.includes("ID token signing algorithm")) throw new Error("No algorithm hint for testers");
+  });
+  await step("journey settings: reset to defaults", async () => {
+    await page.goto(`${BASE}/settings`);
+    await page.click("#reset-settings");
+    if (!(await page.isChecked("#identity-0"))) throw new Error("Reset did not restore defaults");
+  });
+  await ctx.close();
+
   // A different browser with no session.
   ctx = await browser.newContext(creds);
   page = await ctx.newPage();

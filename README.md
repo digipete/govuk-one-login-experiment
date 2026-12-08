@@ -4,7 +4,7 @@ A minimal, readable relying party (Node 22, Express, `openid-client` v6, `jose`)
 
 **Read the guide first:** the [team page](https://claude.ai/artifact/Bp7sX7cp2DqQZqChCaps7w) (private until shared with you; ask the owner for access) or the same content in [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md). It has the step-by-step guide, the decisions you need to make, and who we depend on.
 
-**Try it as a user:** the app's home page is a user-facing service (start page → sign in → prove identity → check details → confirmation, plus the error pages). [docs/USER-JOURNEY.md](docs/USER-JOURNEY.md) explains how to test it with One Login's test identities. The developer view with raw claims is at `/developer`.
+**Try it as a user:** the app's home page is a user-facing service (start page → sign in → prove identity → check details → confirmation, plus the error pages). [docs/USER-JOURNEY.md](docs/USER-JOURNEY.md) explains how to test it with One Login's test identities. **Journey settings** (`/settings`) changes what the app asks One Login for (scopes, auth level, identity, claims, language, PKCE, token algorithm), so you can try assent's admin-tool configuration out. The developer view with raw claims is at `/developer`.
 
 **See the user's journey:** the [plain-English walkthrough](https://digipete.github.io/govuk-one-login-experiment/) of signing in and proving your identity, screen by screen. It's published from [`docs/index.html`](docs/index.html) with GitHub Pages.
 

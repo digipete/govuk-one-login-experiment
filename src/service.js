@@ -12,6 +12,10 @@
 //   -> sign in (Cl.Cm) -> /identity-check-result -> Continue -> Cl.Cm.P2 -> /check-details
 import express from "express";
 import { config } from "./config.js";
+import {
+  ALGS, AUTH_LEVELS, CLAIM_OPTIONS, IDENTITY_MODES, LOCALES, SCOPES,
+  authorizeRequest, clearSettings, defaults, normalise, readSettings, summary, writeSettings,
+} from "./settings.js";
 
 const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -37,6 +41,13 @@ a:focus,.btn:focus,summary:focus{outline:3px solid transparent;color:#0b0c0c;bac
 .wrap{max-width:960px;margin:0 auto;padding-left:15px;padding-right:15px}
 @media(min-width:641px){.wrap{padding-left:30px;padding-right:30px}}
 .phase{padding:10px 0;border-bottom:1px solid #b1b4b6;font-size:16px}
+.small{font-size:14px;color:#505a5f}
+.form-group{margin-bottom:30px;border:0;padding:0}.form-group legend{font-weight:700;font-size:24px;margin-bottom:10px}
+.hint{color:#505a5f;margin:0 0 15px}
+.choice{display:flex;gap:10px;align-items:flex-start;margin-bottom:10px}
+.choice input{width:24px;height:24px;margin:2px 0 0;flex:none;accent-color:#0b0c0c}
+.choice small{display:block;color:#505a5f;font-size:16px}
+pre{background:#f3f2f1;padding:12px;overflow-x:auto;font-size:14px;white-space:pre-wrap;word-break:break-all}
 .tag{display:inline-block;background:#d2e2f1;color:#0c2d4a;font-weight:700;padding:2px 8px;margin-right:8px}
 main{padding:30px 0 60px;max-width:640px}
 h1{font-size:32px;line-height:1.1;margin:0 0 30px}@media(min-width:641px){h1{font-size:48px;line-height:1.04}}
@@ -65,7 +76,7 @@ code{font-family:monospace;font-size:16px;word-break:break-all}
 .footer a{color:#0b0c0c}
 `;
 
-export function layout(title, body, req) {
+export function layout(title, body, req, { settings } = {}) {
   const signedIn = Boolean(req.session?.user);
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -78,11 +89,12 @@ ${
     : ""
 }
 <div class="wrap">
-<div class="phase"><span class="tag">Prototype</span>This is not a real service. It is for testing GOV.UK One Login. Use test details only.</div>
+<div class="phase"><span class="tag">Prototype</span>This is not a real service. It is for testing GOV.UK One Login. Use test details only.
+<br><span class="small">Asking One Login for: ${esc(summary(settings ?? readSettings(req)))}. <a href="/settings" id="settings-link">Journey settings</a></span></div>
 <main id="main">${body}</main>
 </div>
 <footer class="footer"><div class="wrap">Prototype connected to the GOV.UK One Login ${esc(config.envName === "local" ? "test" : "integration (test)")} environment.
-<a href="/developer">Developer view</a></div></footer>
+<a href="/settings">Journey settings</a> · <a href="/developer">Developer view</a></div></footer>
 </body></html>`;
 }
 
@@ -125,8 +137,24 @@ const technical = (message, reference) =>
        <p id="error">${esc(message)}</p>${reference ? `<p>Reference: <code>${esc(reference)}</code></p>` : ""}</div></details>`
     : "";
 
+// What a tester should check in the admin tool when One Login says no.
+const ERROR_HINTS = {
+  invalid_scope: "A scope this service asked for is not enabled for the client. Compare <strong>Scopes</strong> in the admin tool with the scopes ticked in Journey settings.",
+  invalid_request: "One Login did not accept the request. Common causes: identity proving is not switched on for the client (asked for P2), a claim is not allowed for the client, the level of authentication is not allowed, or the client requires PKCE.",
+  unauthorized_client: "The client is not allowed to make this request, or has been deactivated.",
+  access_denied: "The user stopped, their One Login session was lost, or identity could not be proven and the return code claim was not requested.",
+  login_required: "The user could not re-authenticate.",
+  temporarily_unavailable: "One Login is temporarily unavailable. Try again later.",
+};
+const requestSent = (params) =>
+  params ? `<p>Request sent to One Login:</p><pre>${esc(JSON.stringify(params, null, 2))}</pre>` : "";
+const testerHint = (error, params) =>
+  `<details><summary>What to check (for testers)</summary><div class="inner">
+     <p>${ERROR_HINTS[error] ?? "See One Login's list of authorisation errors."}</p>${requestSent(params)}
+     <p><a href="/settings">Change Journey settings</a></p></div></details>`;
+
 // One Login sent the user back with ?error=... (docs: authorize errors)
-export function problemPage(req, error, description) {
+export function problemPage(req, error, description, params) {
   if (error === "access_denied") {
     return layout(
       "You did not finish",
@@ -134,20 +162,20 @@ export function problemPage(req, error, description) {
        <p>This can happen if you stopped part way through, if your browser lost track of what you were doing (for example, you switched browser), or if GOV.UK One Login could not confirm your identity with the details you gave.</p>
        <p>Nothing has been saved. You can try again.</p>
        <a class="btn" href="/start" id="try-again">Try again</a>
-       ${technical(`${error}: ${description ?? ""}`)}`,
+       ${technical(`${error}: ${description ?? ""}`)}${testerHint(error, params)}`,
       req
     );
   }
   if (error === "unauthorized_client") {
     return layout(
       "Service unavailable",
-      `<h1>Sorry, the service is unavailable</h1><p>You cannot use ${esc(serviceName)} at the moment.</p><p>Try again later.</p>${technical(`${error}: ${description ?? ""}`)}`,
+      `<h1>Sorry, the service is unavailable</h1><p>You cannot use ${esc(serviceName)} at the moment.</p><p>Try again later.</p>${technical(`${error}: ${description ?? ""}`)}${testerHint(error, params)}`,
       req
     );
   }
   return layout(
     "Sorry, there is a problem",
-    `<h1>Sorry, there is a problem with the service</h1><p>Try again later.</p><a class="btn" href="/start">Try again</a>${technical(`${error}: ${description ?? ""}`)}`,
+    `<h1>Sorry, there is a problem with the service</h1><p>Try again later.</p><a class="btn" href="/start">Try again</a>${technical(`${error}: ${description ?? ""}`)}${testerHint(error, params)}`,
     req
   );
 }
@@ -163,11 +191,19 @@ export function sessionExpiredPage(req) {
   );
 }
 
+const TOKEN_HINTS = [
+  [/alg|algorithm/i, "The ID token was signed with a different algorithm from the one this service expects. Compare <strong>ID token signing algorithm</strong> in the admin tool with Journey settings."],
+  [/invalid_client|client assertion|unauthori[sz]ed/i, "One Login did not accept this service's private key. Check the <strong>public key</strong> in the admin tool matches the key this service uses."],
+  [/invalid_grant|code_verifier|pkce/i, "The authorisation code was refused. If the client enforces PKCE, tick PKCE in Journey settings. A code can also only be used once."],
+  [/vot/i, "One Login returned a different level of authentication from the one requested."],
+];
 export function errorPage(req, message, reference) {
+  const hint = TOKEN_HINTS.find(([re]) => re.test(message ?? ""))?.[1];
   return layout(
     "Sorry, there is a problem",
     `<h1>Sorry, there is a problem with the service</h1>
-     <p>Try again later.</p><p><a href="/">Go to the start page</a></p>${technical(message, reference)}`,
+     <p>Try again later.</p><p><a href="/">Go to the start page</a></p>${technical(message, reference)}
+     ${hint ? `<details><summary>What to check (for testers)</summary><div class="inner"><p>${hint}</p><p><a href="/settings">Journey settings</a></p></div></details>` : ""}`,
     req
   );
 }
@@ -183,16 +219,105 @@ export function signedOutPage(req) {
   );
 }
 
+function choices(type, name, options, selected) {
+  return Object.entries(options)
+    .map(([value, label], i) => {
+      const id = `${name}-${i}`;
+      const checked = type === "radio" ? selected === value : selected.includes(value);
+      return `<div class="choice"><input type="${type}" id="${id}" name="${name}" value="${esc(value)}"${checked ? " checked" : ""}>
+        <label for="${id}">${esc(label)}${type === "checkbox" && name === "claims" ? `<small><code>${esc(value)}</code></small>` : ""}${type === "checkbox" && name === "scopes" ? `<small><code>${esc(value)}</code></small>` : ""}</label></div>`;
+    })
+    .join("");
+}
+
+export function settingsPage(req, settings, saved = false) {
+  // Rendered with the settings just saved (the cookie only arrives on the next request).
+  const preview = {
+    "Sign in": authorizeRequest(settings, "auth"),
+    ...(settings.identity === "separate" ? { "Prove identity": authorizeRequest(settings, "identity") } : {}),
+  };
+  const shown = Object.fromEntries(
+    Object.entries(preview).map(([k, r]) => [
+      k,
+      { scope: r.scope, vtr: JSON.stringify([r.vtr]), ...(r.claims ? { claims: JSON.stringify(r.claims) } : {}), ...(r.uiLocales ? { ui_locales: r.uiLocales } : {}), ...(r.pkce ? { code_challenge_method: "S256" } : {}) },
+    ])
+  );
+  const page = layout(
+    "Journey settings",
+    `${saved ? `<div class="notice success" id="saved"><h2 class="title">Settings saved</h2><div class="body"><p>The next journey in this browser will use them. <a href="/start">Start the journey</a></p></div></div>` : ""}
+     <span class="caption">For testers</span>
+     <h1>Journey settings</h1>
+     <p>Choose what ${esc(serviceName)} asks GOV.UK One Login for. Match them to the client's settings in the <a href="https://admin.sign-in.service.gov.uk/">One Login admin tool</a>, or deliberately ask for something the client does not allow and see what One Login does.</p>
+     <p>Settings are saved in this browser only. Client <code>${esc(config.clientId)}</code> at <code>${esc(config.issuer)}</code>.</p>
+     <form method="post" action="/settings">
+       <fieldset class="form-group"><legend>Scopes</legend>
+         <p class="hint">Admin tool: <strong>Scopes</strong>. <code>openid</code> is always sent.</p>
+         ${choices("checkbox", "scopes", SCOPES, settings.scopes)}</fieldset>
+       <fieldset class="form-group"><legend>Level of authentication</legend>
+         <p class="hint">Admin tool: <strong>Level of authentication</strong>.</p>
+         ${choices("radio", "auth", AUTH_LEVELS, settings.auth)}</fieldset>
+       <fieldset class="form-group"><legend>Prove the user's identity?</legend>
+         <p class="hint">Admin tool: <strong>Prove user's identities</strong> (level of confidence P2).</p>
+         ${choices("radio", "identity", IDENTITY_MODES, settings.identity)}</fieldset>
+       <fieldset class="form-group"><legend>Identity claims</legend>
+         <p class="hint">Admin tool: <strong>Claims</strong>. Only sent when proving identity.</p>
+         ${choices("checkbox", "claims", CLAIM_OPTIONS, settings.claims)}</fieldset>
+       <fieldset class="form-group"><legend>Language of One Login's pages</legend>
+         <p class="hint">Sent as <code>ui_locales</code>.</p>
+         ${choices("radio", "uiLocales", LOCALES, settings.uiLocales)}</fieldset>
+       <fieldset class="form-group"><legend>PKCE</legend>
+         <p class="hint">Needed if the client's configuration enforces PKCE.</p>
+         <div class="choice"><input type="checkbox" id="pkce" name="pkce"${settings.pkce ? " checked" : ""}><label for="pkce">Send a PKCE code challenge (S256)</label></div></fieldset>
+       <fieldset class="form-group"><legend>ID token signing algorithm</legend>
+         <p class="hint">Admin tool: <strong>ID token signing algorithm</strong>. This service rejects tokens signed any other way.</p>
+         ${choices("radio", "idTokenAlg", ALGS, settings.idTokenAlg)}</fieldset>
+       <button class="btn" type="submit" id="save-settings">Save settings</button>
+     </form>
+     <form method="post" action="/settings/reset"><button class="btn secondary" type="submit" id="reset-settings">Reset to defaults</button></form>
+     <h2>What will be sent</h2>
+     <pre id="preview">${esc(JSON.stringify(shown, null, 2))}</pre>
+     <p class="small">Defaults come from the server's settings: ${esc(summary(defaults()))}.</p>`,
+    req,
+    { settings }
+  );
+  return page;
+}
+
 // Where the callback sends someone using the service (not the developer view).
-export function serviceDestination({ journey, inPersonReturn, returnCodes }) {
-  if (journey === "identity") return returnCodes ? "/identity-not-confirmed" : "/check-details";
+export function serviceDestination({ journey, inPersonReturn, returnCodes, identityMissing }) {
+  if (journey === "identity") {
+    if (returnCodes) return "/identity-not-confirmed";
+    return identityMissing ? "/identity-details-missing" : "/check-details";
+  }
   return inPersonReturn ? "/identity-check-result" : "/account";
 }
+
+// For testers: the request this browser last sent and what came back (names, not tokens).
+function testerPanel(u) {
+  if (!u?.lastRequest) return "";
+  const returned = Object.keys(u.userinfo ?? {}).map((k) => k.replace("https://vocab.account.gov.uk/v1/", ""));
+  return `<details id="tester-panel"><summary>What was asked for and returned (for testers)</summary><div class="inner">
+    <p>Last request sent to One Login (${esc(u.lastJourney === "identity" ? "sign in and prove identity" : "sign in")}):</p>
+    <pre>${esc(JSON.stringify(u.lastRequest, null, 2))}</pre>
+    <p>Level of authentication achieved (<code>vot</code>): <code>${esc(u.idClaims?.vot ?? "none")}</code></p>
+    <p>Returned by <code>/userinfo</code>: ${returned.map((k) => `<code>${esc(k)}</code>`).join(", ") || "nothing"}</p>
+    <p><a href="/settings">Change Journey settings</a></p></div></details>`;
+}
+
+const documentRows = (identity) => {
+  const rows = [];
+  const passport = identity?.passport?.[0];
+  if (passport) rows.push(["Passport", `Number ending ${String(passport.documentNumber ?? "").slice(-4)}, expires ${passport.expiryDate ?? "unknown"}`]);
+  const licence = identity?.drivingPermit?.[0];
+  if (licence) rows.push(["Driving licence", `Number ending ${String(licence.personalNumber ?? "").slice(-4)}, issued by ${licence.issuedBy ?? "unknown"}`]);
+  return rows.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${esc(v)}</td></tr>`).join("");
+};
 
 // --- Routes ---------------------------------------------------------------------------------
 
 export function serviceRoutes({ startJourney }) {
   const r = express.Router();
+  r.use(express.urlencoded({ extended: false, limit: "4kb" }));
   const signedIn = (req, res, next) => (req.session.user ? next() : res.redirect("/session-expired"));
   const go = (journey, extra) => (req, res, next) => startJourney(req, res, journey, { flow: "service", ...extra }).catch(next);
 
@@ -223,7 +348,13 @@ export function serviceRoutes({ startJourney }) {
   r.get("/account", signedIn, (req, res) => {
     const u = req.session.user;
     const name = givenNameOf(u.identity);
-    const body = u.identity
+    const settings = readSettings(req);
+    const body = u.identityMissing && !u.identity
+      ? `<div class="notice"><h2 class="title">Important</h2><div class="body"><p>We did not receive your identity details.</p>
+           <p><a href="/identity-details-missing">Find out why</a></p></div></div>`
+      : settings.identity === "off" && !u.identity
+      ? `<p>You do not need to prove your identity to use ${esc(serviceName)}.</p>`
+      : u.identity
       ? `<div class="notice success"><h2 class="title">Identity confirmed</h2><div class="body">
            <p>You proved your identity on ${esc(new Date(u.identityAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }))}.</p>
            <p><a href="/check-details">View your details</a></p></div></div>`
@@ -241,7 +372,8 @@ export function serviceRoutes({ startJourney }) {
            <tr><th scope="row">Email address</th><td id="email">${esc(u.userinfo?.email ?? "Not shared")}</td></tr>
            <tr><th scope="row">Phone number</th><td>${esc(u.userinfo?.phone_number ?? "Not shared")}</td></tr>
          </tbody></table>
-         <p>To change your email address, phone number or password, go to your <a href="${esc(config.accountUrl)}">GOV.UK One Login</a>.</p>`,
+         <p>To change your email address, phone number or password, go to your <a href="${esc(config.accountUrl)}">GOV.UK One Login</a>.</p>
+         ${testerPanel(u)}`,
         req
       )
     );
@@ -283,12 +415,14 @@ export function serviceRoutes({ startJourney }) {
            <tr><th scope="row">Name</th><td id="full-name">${esc(nameOf(u.identity) ?? "Not provided")}</td></tr>
            <tr><th scope="row">Date of birth</th><td id="birth-date">${esc(birthDateOf(u.identity) ?? "Not provided")}</td></tr>
            <tr><th scope="row">Address</th><td>${address.length ? address.map(esc).join("<br>") : "Not provided"}</td></tr>
+           ${documentRows(u.identity)}
            <tr><th scope="row">Email address</th><td>${esc(u.userinfo?.email ?? "Not shared")}</td></tr>
          </tbody></table>
          <form method="post" action="/check-details"><button class="btn" id="confirm-details" type="submit">Confirm and continue</button></form>
          <details><summary>These details are wrong</summary><div class="inner">
            <p>Your name and date of birth come from the photo ID you used. If they're wrong, or you've changed your name, you'll need to prove your identity again with GOV.UK One Login.</p>
-           <p>To update your address, prove your identity again from your <a href="${esc(config.accountUrl)}">GOV.UK One Login</a>.</p></div></details>`,
+           <p>To update your address, prove your identity again from your <a href="${esc(config.accountUrl)}">GOV.UK One Login</a>.</p></div></details>
+         ${testerPanel(u)}`,
         req
       )
     );
@@ -352,6 +486,34 @@ export function serviceRoutes({ startJourney }) {
         req
       )
     );
+  });
+
+  r.get("/identity-details-missing", signedIn, (req, res) => {
+    res.send(
+      layout(
+        "We did not receive your identity details",
+        `<h1>We did not receive your identity details</h1>
+         <p>You finished at GOV.UK One Login, but it did not send us your name and date of birth, so we cannot confirm who you are yet.</p>
+         <a class="btn" href="/prove-your-identity" id="try-again">Try again</a>
+         <details open><summary>What to check (for testers)</summary><div class="inner">
+           <p>One Login only sends identity details that are both <strong>asked for</strong> (the <code>coreIdentityJWT</code> claim in Journey settings) and <strong>allowed</strong> for the client in the admin tool (identity proving switched on, claim enabled).</p>
+           <p><a href="/settings">Change Journey settings</a></p></div></details>
+         ${testerPanel(req.session.user)}`,
+        req
+      )
+    );
+  });
+
+  // Journey settings: line the request up with the client's configuration in the admin tool.
+  r.get("/settings", (req, res) => res.send(settingsPage(req, readSettings(req))));
+  r.post("/settings", (req, res) => {
+    const settings = normalise({ ...req.body, scopes: req.body.scopes, claims: req.body.claims });
+    writeSettings(res, settings);
+    res.send(settingsPage(req, settings, true));
+  });
+  r.post("/settings/reset", (req, res) => {
+    clearSettings(res);
+    res.redirect(303, "/settings");
   });
 
   r.get("/session-expired", (req, res) => res.send(sessionExpiredPage(req)));

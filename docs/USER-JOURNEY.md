@@ -30,11 +30,45 @@ flowchart TD
 | `/identity-not-confirmed` | "We could not confirm your identity", what to do next; return codes are under *Technical details (for testers)* | One Login sent a `returnCode` |
 | *You did not finish* | Stopped part way, lost session or switched browser; **Try again** | `?error=access_denied` |
 | *Service unavailable* | "You cannot use Assent at the moment" | `?error=unauthorized_client` (client deactivated) |
+| `/identity-details-missing` | "We did not receive your identity details", with what to check | Identity proven but no `coreIdentityJWT` came back |
+| `/settings` | Journey settings for testers (see below) | Any time |
 | `/session-expired` | "Your session has timed out", **Sign in again** | No sign-in in progress, or no session on a signed-in page |
 | `/return` | Starts sign-in, then shows `/identity-check-result` "Get the result of your identity check" | One Login's in-person return link |
 | `/signed-out` | "You have signed out" of Assent and GOV.UK One Login | After **Sign out** |
 
 A returning user is recognised: their proven identity is kept against our own user ID (never One Login's `sub`), so the next sign-in goes straight to "Welcome, *name*".
+
+## Journey settings: play with the assent configuration
+
+One Login doesn't publish a client's configuration, and the service has to ask for what it wants on every request. So the prototype has a **Journey settings** page (`/settings`, linked in the banner and footer) where you choose what it asks One Login for. Line it up with assent in the [admin tool](https://admin.sign-in.service.gov.uk/), or deliberately ask for something assent doesn't allow and see what happens. Settings are kept per browser; **Reset to defaults** restores the server's defaults.
+
+| Journey setting | Admin tool setting on assent | Sent as |
+|---|---|---|
+| Scopes: `email`, `phone`, `wallet-subject-id` | Scopes | `scope` (`openid` always) |
+| Level of authentication: `Cl.Cm` or `Cl` | Level of authentication | `vtr` |
+| Prove identity: separate step / same request / no | Prove user's identities (P2) | `vtr` `…P2` |
+| Identity claims: core identity, address, passport, driving licence, return code | Claims | `claims` |
+| Language: English / Welsh | (none) | `ui_locales` |
+| PKCE | PKCE enforced (if set for the client) | `code_challenge`, S256 |
+| ID token signing algorithm: ES256 / RS256 | ID token signing algorithm | Checked when the token comes back |
+
+Signed-in pages have a **What was asked for and returned (for testers)** panel. It shows the exact request, the `vot` achieved and which attributes `/userinfo` returned. When One Login refuses a request, the error page has a **What to check** panel that names the likely admin-tool setting.
+
+Experiments to try:
+
+| Change | What should happen |
+|---|---|
+| Untick **Phone** in the admin tool but leave it ticked here | One Login returns `invalid_scope`; the page says which setting to check |
+| Switch off **Prove user's identities** in the admin tool, keep identity on here | One Login refuses the P2 request (`invalid_request` or `access_denied`) |
+| Untick the core identity claim here | You prove your identity but get *We did not receive your identity details* |
+| Untick the return code claim, then fail the identity check | `access_denied` (*You did not finish*) rather than *We could not confirm your identity* |
+| Change **ID token signing algorithm** in the admin tool but not here | Sign-in fails at the token check with a hint about the algorithm |
+| Choose **Welsh** | One Login's screens appear in Welsh |
+| Identity **in the same request** | Start now goes through sign-in and identity proving in one trip |
+
+Admin tool changes can take a few minutes to apply.
+
+The simulator in the AWS `dev` environment ignores most of these settings. Use the real integration environment (below) to see One Login's real behaviour.
 
 ## Test it with One Login's test identities
 

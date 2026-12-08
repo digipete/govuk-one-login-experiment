@@ -48,7 +48,7 @@ jobs:
             echo "::error title=AWS not connected::GitHub does not know which AWS role to deploy with. Add a repository variable AWS_DEPLOY_ROLE_ARN (Settings > Secrets and variables > Actions > Variables). Its value is printed by scripts/aws/bootstrap.sh, and looks like arn:aws:iam::<account-id>:role/govuk-ol-github-deploy. See docs/AWS-DEPLOYMENT.md."
             exit 1
           fi
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v5
         with:
           node-version: 22

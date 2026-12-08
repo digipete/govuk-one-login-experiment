@@ -1,6 +1,6 @@
 # GOV.UK One Login experiment
 
-A minimal, readable relying party (Node 22, Express, `openid-client` v6, `jose`) that integrates with GOV.UK One Login. It covers sign-in (`Cl.Cm`), identity proving (`Cl.Cm.P2`) with core identity JWT validation, and logout. It runs locally against the official One Login simulator and switches to the integration environment by changing one env file.
+A minimal, readable relying party (Node 22, Express, `openid-client` v6, `jose`) that integrates with GOV.UK One Login. It covers sign-in (`Cl.Cm`), identity proving (`Cl.Cm.P2`) with core identity JWT validation, and logout. It runs locally against the official One Login simulator and switchess to the integration environment by changing one env file.
 
 **Read the guide first:** the [team page](https://claude.ai/artifact/Bp7sX7cp2DqQZqChCaps7w) (private until shared with you; ask the owner for access) or the same content in [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md). It has the step-by-step guide, the decisions you need to make, and who we depend on.
 

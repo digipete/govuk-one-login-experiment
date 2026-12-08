@@ -99,6 +99,13 @@ locals {
   github_oidc_arn = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn
 }
 
+# "owner/name" + "ownerId/repoId" -> "owner@ownerId/name@repoId" (GitHub's ID-based OIDC subject)
+locals {
+  repo_parts    = split("/", var.github_repo)
+  repo_id_parts = split("/", var.github_repo_ids)
+  repo_with_ids = var.github_repo_ids == "" ? "" : "${local.repo_parts[0]}@${local.repo_id_parts[0]}/${local.repo_parts[1]}@${local.repo_id_parts[1]}"
+}
+
 resource "aws_iam_role" "github_deploy" {
   name        = "${var.project}-github-deploy"
   description = "Assumed by GitHub Actions (${var.github_repo}) to deploy and destroy the service"
@@ -111,8 +118,12 @@ resource "aws_iam_role" "github_deploy" {
       Condition = {
         StringEquals = { "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com" }
         # Only jobs bound to these GitHub Environments in this repo can assume the role.
+        # Both subject formats GitHub uses: repo:owner/name:… and repo:owner@ownerId/name@repoId:…
         StringLike = {
-          "token.actions.githubusercontent.com:sub" = [for e in var.github_environments : "repo:${var.github_repo}:environment:${e}"]
+          "token.actions.githubusercontent.com:sub" = concat(
+            [for e in var.github_environments : "repo:${var.github_repo}:environment:${e}"],
+            var.github_repo_ids == "" ? [] : [for e in var.github_environments : "repo:${local.repo_with_ids}:environment:${e}"]
+          )
         }
       }
     }]

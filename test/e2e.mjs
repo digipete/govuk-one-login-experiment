@@ -9,7 +9,8 @@ const BASE = process.env.BASE_URL ?? "http://localhost:8080";
 const expectError = process.env.EXPECT_ERROR === "1";
 const shots = process.env.SCREENSHOT_DIR;
 
-const browser = await chromium.launch();
+// CHROMIUM_PATH: use an already-installed browser instead of `npx playwright install`.
+const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 const creds = process.env.PROTOTYPE_USERNAME
   ? { httpCredentials: { username: process.env.PROTOTYPE_USERNAME, password: process.env.PROTOTYPE_PASSWORD } }
   : {};

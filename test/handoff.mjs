@@ -46,7 +46,8 @@ async function internal(method, path, body) {
   return { status: res.status, body: await res.json().catch(() => null) };
 }
 
-const browser = await chromium.launch();
+// CHROMIUM_PATH: use an already-installed browser instead of `npx playwright install`.
+const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 // The prototype may sit behind HTTP basic auth (always on AWS); the front end on :9090 never asks for it.
 const page = await browser.newPage(
   process.env.PROTOTYPE_USERNAME

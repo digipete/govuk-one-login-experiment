@@ -30,6 +30,10 @@ npm run check:int   # proves client ID, redirect URL and key are accepted by rea
 npm run dev:int     # then sign in for real at http://localhost:8080
 ```
 
+## Hosting it
+
+To put the prototype on the web behind a password, see [docs/HOSTING.md](docs/HOSTING.md). It uses Render via [`render.yaml`](render.yaml), but any Node 22 host works. GitHub Pages can't run it, because the private key has to stay on a server.
+
 ## Layout
 
 | Path | Purpose |
@@ -40,4 +44,4 @@ npm run dev:int     # then sign in for real at http://localhost:8080
 | `scripts/` | Key generation, simulator launcher, security test |
 | `compose.yaml` | Docker Compose alternative for the simulator |
 
-Not production-ready by design: in-memory sessions and users, no back-channel logout, no JWKS endpoint for our keys. See section 7 of the guide.
+Not production-ready by design: in-memory sessions and users, single instance, no back-channel logout, no JWKS endpoint for our keys. See Phase 3 of the guide.

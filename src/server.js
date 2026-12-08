@@ -1,20 +1,58 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual, createHash } from "node:crypto";
 import express from "express";
 import session from "express-session";
+import createMemoryStore from "memorystore";
 import { config, paths } from "./config.js";
 import { buildAuthorizeUrl, buildLogoutUrl, CLAIMS, getOidcConfig, handleCallback } from "./onelogin.js";
 import { verifyCoreIdentity } from "./identity.js";
 
+const SESSION_MS = 60 * 60 * 1000; // Docs: One Login's own session lasts 1 hour; keep ours no longer.
+const MemoryStore = createMemoryStore(session);
 const app = express();
 app.disable("x-powered-by");
+// Hosts terminate TLS in front of the app; trust that proxy so secure cookies work.
+if (config.isHttps) app.set("trust proxy", 1);
+
+// Health check for the host, before any auth.
+app.get("/healthz", (_req, res) => res.type("text").send("ok"));
+
+app.use((_req, res, next) => {
+  res.set({
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+  });
+  if (config.isHttps) res.set("Strict-Transport-Security", "max-age=31536000");
+  next();
+});
+
+// Password on the whole prototype (HTTP basic auth), so a hosted demo isn't open to the internet.
+const digest = (s) => createHash("sha256").update(String(s)).digest();
+if (config.basicAuth) {
+  app.use((req, res, next) => {
+    const [scheme, encoded] = (req.headers.authorization ?? "").split(" ");
+    const [user, ...rest] = Buffer.from(encoded ?? "", "base64").toString().split(":");
+    const ok =
+      scheme === "Basic" &&
+      timingSafeEqual(digest(user), digest(config.basicAuth.user)) &&
+      timingSafeEqual(digest(rest.join(":")), digest(config.basicAuth.pass));
+    if (ok) return next();
+    res.set("WWW-Authenticate", 'Basic realm="Assent prototype", charset="UTF-8"').status(401).send("Password required");
+  });
+}
+
 app.use(
   session({
     name: "experiment.sid",
     secret: config.sessionSecret,
+    // Single-instance prototype: in-memory sessions that are pruned when they expire.
+    // A restart signs everyone out. Use Redis or a database for anything beyond a prototype.
+    store: new MemoryStore({ checkPeriod: SESSION_MS }),
     resave: false,
     saveUninitialized: false,
-    // Docs: One Login's own session lasts 1 hour; keep ours no longer.
-    cookie: { httpOnly: true, sameSite: "lax", secure: !config.allowInsecureHttp, maxAge: 60 * 60 * 1000 },
+    cookie: { httpOnly: true, sameSite: "lax", secure: config.isHttps, maxAge: SESSION_MS },
   })
 );
 
@@ -141,6 +179,6 @@ app.use((err, req, res, _next) => {
 });
 
 await getOidcConfig(); // fail fast if discovery/keys are wrong
-app.listen(config.port, () => {
+app.listen(config.port, "0.0.0.0", () => {
   console.log(`Relying party on ${config.baseUrl} -> issuer ${config.issuer} (client ${config.clientId})`);
 });

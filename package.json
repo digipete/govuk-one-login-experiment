@@ -21,6 +21,7 @@
     "express": "^5.1.0",
     "express-session": "^1.18.1",
     "jose": "^6.0.0",
+    "memorystore": "^1.6.8",
     "openid-client": "^6.6.0"
   }
 }

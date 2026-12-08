@@ -1,0 +1,47 @@
+// User records and the front-end handoff.
+//
+// Docs: do NOT use `sub` (or email) as your primary key - map it to your own ID.
+//   sub#<sub>       -> { userId, firstSeen }          (link table)
+//   user#<userId>   -> profile returned to the front end
+//   code#<code>     -> { userId }  single-use, 60 s   (handoff code)
+import { randomBytes, randomUUID } from "node:crypto";
+import { kv } from "./store.js";
+
+export const HANDOFF_TTL_SECONDS = 60;
+
+export async function linkUser(sub) {
+  return kv.putIfAbsent(`sub#${sub}`, { userId: randomUUID(), firstSeen: new Date().toISOString() });
+}
+
+// Keep only what a front end needs. Never store or return One Login tokens.
+export async function saveProfile(userId, { idClaims, userinfo, identity }) {
+  const previous = (await kv.get(`user#${userId}`)) ?? {};
+  const profile = {
+    userId,
+    email: userinfo.email ?? null,
+    emailVerified: userinfo.email_verified ?? null,
+    phoneNumber: userinfo.phone_number ?? null,
+    phoneNumberVerified: userinfo.phone_number_verified ?? null,
+    authLevel: idClaims.vot,
+    // An auth-only sign-in must not wipe an identity proven earlier.
+    identity: identity ? { ...identity, verifiedAt: new Date().toISOString() } : (previous.identity ?? null),
+    firstSeen: previous.firstSeen ?? new Date().toISOString(),
+    lastSignInAt: new Date().toISOString(),
+  };
+  await kv.put(`user#${userId}`, profile);
+  return profile;
+}
+
+export const getProfile = (userId) => kv.get(`user#${userId}`);
+
+export async function issueHandoffCode(userId) {
+  const code = randomBytes(32).toString("base64url");
+  await kv.put(`code#${code}`, { userId }, HANDOFF_TTL_SECONDS);
+  return code;
+}
+
+export async function redeemHandoffCode(code) {
+  if (typeof code !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(code)) return undefined;
+  const entry = await kv.take(`code#${code}`);
+  return entry ? getProfile(entry.userId) : undefined;
+}

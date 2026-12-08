@@ -21,6 +21,7 @@ Tests (both servers running):
 ```bash
 npm run test:e2e        # sign in -> prove identity -> sign out, in headless Chromium (needs Playwright)
 npm run test:security   # injects 13 bad-token scenarios via the simulator; all must be rejected
+npm run test:handoff    # front-end contract: return_to, single-use code, internal API
 ```
 
 ## Integration environment
@@ -36,14 +37,35 @@ npm run dev:int     # then sign in for real at http://localhost:8080
 
 To put the prototype on the web behind a password, see [docs/HOSTING.md](docs/HOSTING.md). It uses Render via [`render.yaml`](render.yaml), but any Node 22 host works. GitHub Pages can't run it, because the private key has to stay on a server.
 
+## Running on AWS
+
+The app deploys to AWS Lambda (eu-west-2) with Terraform and GitHub Actions. `dev` runs against a hosted One Login simulator; `integration` runs against real One Login. Monitoring and alerting are included, and everything can be removed with one command.
+
+| Doc | What it covers |
+|---|---|
+| [docs/AWS-DEPLOYMENT.md](docs/AWS-DEPLOYMENT.md) | Architecture, every resource created, the pipeline, first-time setup, links |
+| [docs/RUNBOOK.md](docs/RUNBOOK.md) | Alarms, fault finding, rollback, key rotation |
+| [docs/FRONTEND-INTEGRATION.md](docs/FRONTEND-INTEGRATION.md), [docs/openapi.yaml](docs/openapi.yaml) | Contract for the separate front-end server |
+| [docs/TEARDOWN.md](docs/TEARDOWN.md) | Removing everything and checking nothing is left |
+
+```bash
+AWS_PROFILE=newacct bash scripts/aws/bootstrap.sh     # once per account
+AWS_PROFILE=newacct bash scripts/aws/deploy.sh dev    # or merge to main
+AWS_PROFILE=newacct bash scripts/aws/teardown.sh all  # remove everything
+```
+
 ## Layout
 
 | Path | Purpose |
 |---|---|
 | `src/onelogin.js` | Discovery, authorize URL (vtr/claims), token exchange, ID token + `vot` validation, userinfo, logout URL |
 | `src/identity.js` | `coreIdentityJWT` validation via the DID document |
-| `src/server.js` | Routes, session handling, `sub` to internal user ID mapping |
-| `scripts/` | Key generation, simulator launcher, security test |
+| `src/server.js` | Routes, session handling, front-end `return_to`/`state`, health check |
+| `src/users.js`, `src/internal-api.js` | `sub` to internal user ID mapping, single-use handoff codes, IAM-protected API for the front end |
+| `src/store.js`, `src/log.js` | DynamoDB/in-memory store and session store; JSON logs and CloudWatch metrics |
+| `infra/` | Terraform: `bootstrap/` (once per account), `service/` (per environment), `envs/*.tfvars`, simulator image |
+| `.github/workflows/` | CI (tests on every PR), deploy (main to dev, manual to integration), destroy |
+| `scripts/` | Key generation, simulator launcher, security test, Lambda packaging; `scripts/aws/` bootstrap, deploy, teardown, inventory |
 | `compose.yaml` | Docker Compose alternative for the simulator |
 
-Not production-ready by design: in-memory sessions and users, single instance, no back-channel logout, no JWKS endpoint for our keys. See Phase 3 of the guide.
+Not production-ready by design: no back-channel logout, no JWKS endpoint for our keys, no custom domain or WAF. Locally and on Render, sessions and users are in memory on a single instance; on AWS they are in DynamoDB. See Phase 3 of the guide.

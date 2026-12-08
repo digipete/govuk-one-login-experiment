@@ -1,0 +1,126 @@
+openapi: 3.1.0
+info:
+  title: GOV.UK One Login experiment - service-to-service API
+  version: 1.0.0
+  description: |
+    Called by the front-end SERVER only. Every request must be signed with AWS Signature V4
+    (service "execute-api") using the frontend_caller_role_arn role. API Gateway rejects
+    unsigned or unauthorised requests with 403 before they reach the service.
+    Browser-facing redirect endpoints (/sign-in, /verify, /sign-out) are described in
+    docs/FRONTEND-INTEGRATION.md.
+servers:
+  - url: "{app_url}/internal/v1"
+    variables:
+      app_url:
+        default: https://abc123.execute-api.eu-west-2.amazonaws.com
+        description: The environment's app_url Terraform output
+security:
+  - sigv4: []
+paths:
+  /handoff/redeem:
+    post:
+      operationId: redeemHandoffCode
+      summary: Exchange a one-time handoff code for the signed-in user's profile
+      description: Codes are single-use and expire 60 seconds after the browser is redirected.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+                  pattern: "^[A-Za-z0-9_-]{43}$"
+      responses:
+        "200":
+          description: Code accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user: { $ref: "#/components/schemas/User" }
+        "400":
+          description: Unknown, already used or expired code
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /users/{userId}:
+    get:
+      operationId: getUser
+      summary: Look up a user's current profile by internal userId
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Found
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user: { $ref: "#/components/schemas/User" }
+        "404":
+          description: No such user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+components:
+  securitySchemes:
+    sigv4:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: AWS Signature Version 4 (service execute-api, region eu-west-2)
+  responses:
+    Forbidden:
+      description: Missing or invalid SigV4 signature, or principal not allowed (returned by API Gateway)
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, examples: [invalid_grant, not_found, forbidden, server_error] }
+        error_description: { type: string }
+    User:
+      type: object
+      required: [userId, authLevel, identity, firstSeen, lastSignInAt]
+      properties:
+        userId:
+          type: string
+          format: uuid
+          description: Stable internal ID. Use this as your key, never email.
+        email: { type: [string, "null"] }
+        emailVerified: { type: [boolean, "null"] }
+        phoneNumber: { type: [string, "null"] }
+        phoneNumberVerified: { type: [boolean, "null"] }
+        authLevel:
+          type: string
+          description: Credential trust level of the latest sign-in (One Login vot), e.g. Cl.Cm
+        identity:
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/Identity"
+        firstSeen: { type: string, format: date-time }
+        lastSignInAt: { type: string, format: date-time }
+    Identity:
+      type: object
+      description: Verified core identity from a P2 journey (validated JWT claims)
+      properties:
+        vot: { type: string, examples: [P2] }
+        vc:
+          type: object
+          description: Verifiable credential; credentialSubject holds name and birthDate
+        address:
+          type: array
+          items: { type: object }
+        verifiedAt: { type: string, format: date-time }

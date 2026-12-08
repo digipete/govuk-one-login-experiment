@@ -1,6 +1,6 @@
 {
   "name": "govuk-one-login-experiment",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Minimal GOV.UK One Login relying party for experimentation (simulator + integration environment)",
   "type": "module",
@@ -15,13 +15,25 @@
     "start:sim": "node --env-file=.env.simulator src/server.js",
     "test:e2e": "node test/e2e.mjs",
     "test:security": "bash scripts/test-security.sh",
+    "start:sim:dynamo": "node --env-file=.env.simulator --env-file=.env.dynamo-local src/server.js",
+    "test:handoff": "node test/handoff.mjs",
+    "package:lambda": "bash scripts/package-lambda.sh",
     "check:int": "NODE_USE_ENV_PROXY=1 node --env-file=.env.integration scripts/check-integration.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.700.0",
+    "@aws-sdk/client-secrets-manager": "^3.700.0",
+    "@aws-sdk/lib-dynamodb": "^3.700.0",
     "express": "^5.1.0",
     "express-session": "^1.18.1",
     "jose": "^6.0.0",
     "memorystore": "^1.6.8",
     "openid-client": "^6.6.0"
+  },
+  "devDependencies": {
+    "@aws-crypto/sha256-js": "^5.2.0",
+    "@aws-sdk/credential-provider-node": "^3.972.100",
+    "@smithy/signature-v4": "^5.7.5",
+    "playwright": "^1.50.0"
   }
 }

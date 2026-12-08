@@ -1,15 +1,30 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+// Three ways to run:
+//  - locally: values from an --env-file, private key from ./keys
+//  - on a Node host such as Render: secrets in environment variables (see docs/HOSTING.md)
+//  - on AWS Lambda: secrets fetched from Secrets Manager at cold start (see docs/AWS-DEPLOYMENT.md)
+export const onLambda = Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
+
 function required(name) {
   const value = process.env[name];
   if (!value) throw new Error(`Missing required environment variable ${name}`);
   return value;
 }
 
-// Private key: on a host, put the PEM in the OIDC_PRIVATE_KEY secret (real line breaks or
-// literal "\n" both work). Locally, point OIDC_PRIVATE_KEY_FILE at a file in ./keys.
-function loadPrivateKey() {
+async function readSecret(arn) {
+  const { SecretsManagerClient, GetSecretValueCommand } = await import("@aws-sdk/client-secrets-manager");
+  const sm = new SecretsManagerClient({});
+  const out = await sm.send(new GetSecretValueCommand({ SecretId: arn }));
+  if (!out.SecretString) throw new Error(`Secret ${arn} has no string value`);
+  return out.SecretString;
+}
+
+// Private key: on AWS from Secrets Manager; on a host, the PEM in the OIDC_PRIVATE_KEY secret
+// (real line breaks or literal "\n" both work); locally, OIDC_PRIVATE_KEY_FILE in ./keys.
+async function loadPrivateKey() {
+  if (process.env.OIDC_PRIVATE_KEY_SECRET_ARN) return readSecret(process.env.OIDC_PRIVATE_KEY_SECRET_ARN);
   if (process.env.OIDC_PRIVATE_KEY) return process.env.OIDC_PRIVATE_KEY.replace(/\\n/g, "\n").trim() + "\n";
   const file = resolve(required("OIDC_PRIVATE_KEY_FILE"));
   try {
@@ -21,7 +36,22 @@ function loadPrivateKey() {
     );
   }
 }
-const privateKeyPem = loadPrivateKey();
+
+async function loadSessionSecret() {
+  if (process.env.SESSION_SECRET_ARN) return readSecret(process.env.SESSION_SECRET_ARN);
+  return required("SESSION_SECRET");
+}
+
+async function loadPrototypePassword() {
+  if (process.env.PROTOTYPE_PASSWORD_SECRET_ARN) return readSecret(process.env.PROTOTYPE_PASSWORD_SECRET_ARN);
+  return process.env.PROTOTYPE_PASSWORD;
+}
+
+const [privateKeyPem, sessionSecret, prototypePassword] = await Promise.all([
+  loadPrivateKey(),
+  loadSessionSecret(),
+  loadPrototypePassword(),
+]);
 
 // BASE_URL wins; on Render the service's public https address is provided automatically.
 const baseUrl = (process.env.BASE_URL ?? process.env.RENDER_EXTERNAL_URL ?? "").replace(/\/$/, "");
@@ -29,20 +59,29 @@ if (!baseUrl) throw new Error("Missing required environment variable BASE_URL");
 const isHttps = baseUrl.startsWith("https://");
 
 const prototypeUser = process.env.PROTOTYPE_USERNAME;
-const prototypePassword = process.env.PROTOTYPE_PASSWORD;
 if (isHttps && !(prototypeUser && prototypePassword) && process.env.ALLOW_PUBLIC !== "true") {
   throw new Error(
     "Refusing to start on a public https address without PROTOTYPE_USERNAME and PROTOTYPE_PASSWORD " +
       "(set ALLOW_PUBLIC=true to override deliberately)."
   );
 }
-const sessionSecret = required("SESSION_SECRET");
 if (isHttps && sessionSecret.length < 32) throw new Error("SESSION_SECRET must be at least 32 characters when hosted");
+
+const allowInsecureHttp = process.env.ALLOW_INSECURE_HTTP === "true";
+const internalAuth = process.env.INTERNAL_AUTH ?? "iam";
+if (internalAuth !== "iam" && internalAuth !== "none") throw new Error("INTERNAL_AUTH must be iam or none");
+if (onLambda && (internalAuth !== "iam" || allowInsecureHttp)) {
+  throw new Error("INTERNAL_AUTH=none and ALLOW_INSECURE_HTTP=true are local-only settings");
+}
+
+const envName = process.env.ENV_NAME ?? "local";
+
 // Must match EXACTLY one of the URLs registered for the client in the admin tool.
 const redirectUri = process.env.OIDC_REDIRECT_URI ?? `${baseUrl}/oidc/authorization-code/callback`;
 const postLogoutRedirectUri = process.env.OIDC_POST_LOGOUT_REDIRECT_URI ?? `${baseUrl}/signed-out`;
 
 export const config = {
+  envName,
   port: Number(process.env.PORT ?? 8080),
   baseUrl,
   isHttps,
@@ -59,9 +98,16 @@ export const config = {
   scopes: process.env.OIDC_SCOPES ?? "openid email",
   ivIssuer: required("IV_ISSUER"),
   ivDidUri: required("IV_DID_URI"),
-  allowInsecureHttp: process.env.ALLOW_INSECURE_HTTP === "true",
+  allowInsecureHttp,
+  // Exact URLs (origin + path, no query) the front end may ask us to send users back to.
+  frontendReturnUrls: (process.env.FRONTEND_RETURN_URLS ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean),
+  // "iam": /internal/* must have been authorised by API Gateway IAM (SigV4). "none": local dev only.
+  internalAuth,
   // One Login returns 403 if User-Agent is missing; identify ourselves consistently.
-  userAgent: `govuk-one-login-experiment/0.1.0 (${baseUrl})`,
+  userAgent: `govuk-one-login-experiment/0.2.0 (${envName}; ${baseUrl})`,
 };
 
 // Routes are derived from the registered URLs so they can never drift apart.

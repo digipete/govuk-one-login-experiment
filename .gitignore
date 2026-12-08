@@ -2,3 +2,11 @@ node_modules/
 keys/*.pem
 .env.integration
 .simulator/
+dist/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+test-results/
+.build/
+infra/bootstrap/terraform.tfstate*

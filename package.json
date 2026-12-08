@@ -32,7 +32,7 @@
   },
   "devDependencies": {
     "@aws-crypto/sha256-js": "^5.2.0",
-    "@aws-sdk/credential-provider-node": "^3.972.100",
+    "@aws-sdk/credential-provider-node": "^3.972.101",
     "@smithy/signature-v4": "^5.7.5",
     "playwright": "^1.50.0"
   }

@@ -3,7 +3,7 @@
 A step-by-step guide for running One Login as an experiment: decisions, setup, the code each requirement needs, and who we depend on.
 
 > [!TIP]
-> **The short version:** we can build and test a full integration (sign in, identity proving, sign out) **today, with no one else's help**, using the official simulator. The first outside dependency is a civil servant registering us for the integration environment.
+> **The short version:** the full integration (sign in, identity proving, sign out) is built and tested against the official simulator. Our integration client, **assent**, is registered with real One Login, and our client ID and key are verified against it. **Next: the first real sign-in, from a laptop** (see [Phase 2](#phase-2-integration-environment)).
 
 **Also available as a [team page](https://claude.ai/artifact/Bp7sX7cp2DqQZqChCaps7w)** (private until shared; ask the owner for access).
 
@@ -36,15 +36,17 @@ flowchart LR
     S -- "Gate: admin tool registration<br/>(government email + UK mobile)" --> I
     I -- "Gate: Engagement Manager ≥ 6 weeks<br/>production config ≥ 10 days" --> P
     classDef ready fill:#0a7a4a,stroke:#0a7a4a,color:#fff
+    classDef progress fill:#0b1f4b,stroke:#e8a400,stroke-width:3px,color:#fff
     classDef gated fill:#0b1f4b,stroke:#c40f52,stroke-width:3px,color:#fff
     class S ready
-    class I,P gated
+    class I progress
+    class P gated
 ```
 
 | | Environment | What it is | Gate | Status |
 |---|---|---|---|---|
 | 🟢 | **Simulator** | Fake One Login with configurable users, responses and error injection | None | **Ready now.** The experiment runs here. |
-| 🔴 | **Integration** | Real One Login test environment with real sign-in screens | Admin tool registration (government email + UK mobile). P2 test identities come from the One Login team. | Needs people |
+| 🟡 | **Integration** | Real One Login test environment with real sign-in screens | Admin tool registration (government email + UK mobile). P2 test identities come from the One Login team. | **Registered as "assent"; client ID and key verified.** First real sign-in still to do. |
 | 🔴 | **Production** | Live | Engagement Manager ≥ 6 weeks ahead; production config ≥ 10 days ahead; changes via Live Service Hub | Out of scope |
 
 ---
@@ -194,19 +196,55 @@ Run it yourself with `npm run test:security`.
 
 ## Phase 2: integration environment
 
-1. **Register** (about 5 minutes) in the [One Login admin tool](https://admin.sign-in.service.gov.uk/register/enter-email-address). Needs a government email and a UK mobile. If nobody on the team has one, a civil servant registers for us.
-2. **Create the client config:**
-   - redirect URI `http://localhost:8080/oidc/authorization-code/callback`
-   - post-logout URI `http://localhost:8080/signed-out`
-   - scopes `openid email phone`
-   - public key from `bash scripts/generate-keys.sh integration`
-   - ID token algorithm ES256, contacts, landing page URL, sector identifier
-3. Copy `.env.integration.example` to `.env.integration`, set `OIDC_CLIENT_ID`, run `npm run dev:int`.
-4. **Sign-in journey:** create a real test account with an email you can read (Gmail `+1` aliases work). For automated tests, choose the authenticator app and keep its TOTP secret; see [`onboarding-examples/tools/totp`](https://github.com/govuk-one-login/onboarding-examples/tree/main/tools/totp).
-5. **Identity journey:** set *Prove user's identities* to **Yes** and add the `coreIdentityJWT`, `returnCode` and `address` claims.
+> [!NOTE]
+> **Status:** our client **assent** is registered in the admin tool (client ID `Gvm_BfObaUztxJi4DaPnjYtm1Fg`). `npm run check:int` passes against real One Login: discovery, signing keys and identity keys load, and `/token` accepts our signed client assertion. **Still to do:** the first real sign-in from a laptop (steps 4–7), then the identity journey (step 8).
+
+### Steps
+
+1. **Register** (about 5 minutes) in the [One Login admin tool](https://admin.sign-in.service.gov.uk/register/enter-email-address). Needs a government email and a UK mobile. If nobody on the team has one, a civil servant registers for us. ✅ *Done: assent.*
+2. **Configure the client** in the admin tool. ✅ *Done for assent with these values:*
+
+   | Setting | Value | Notes |
+   |---|---|---|
+   | Redirect URL | `http://localhost:8080/oidc/authorization-code/callback` | Replace with the prototype's real URL once it has one |
+   | Post-logout URL | `http://localhost:8080/signed-out` | Same |
+   | Scopes | `openid`, `email`, `phone` | All ticked for now; trim to what the service needs |
+   | Token authentication | `private_key_jwt` | |
+   | ID token algorithm | `ES256` | |
+   | Public key | Static key | See step 4: it must pair with the private key on the machine that runs the app |
+
+3. **Allow network access** to `oidc.integration.account.gov.uk` and `identity.integration.account.gov.uk` from wherever the app runs. Laptops normally already can; locked-down cloud environments may need them allow-listed. The admin tool itself is only needed by a person in a browser.
+4. **Generate the key pair on the machine that will run the app** and register its public key on the client:
+   ```bash
+   git clone https://github.com/digipete/govuk-one-login-experiment
+   cd govuk-one-login-experiment && npm install
+   bash scripts/generate-keys.sh integration
+   ```
+   In the admin tool: **assent → Public key → Change → Static key**, paste the contents of `keys/integration_public_key.pem`, then **Confirm**. The private key never leaves that machine; never send it by chat or email. Registering a new key replaces the old one, so whoever runs the app last must hold the matching private key.
+5. **Configure the app:**
+   ```bash
+   cp .env.integration.example .env.integration
+   # set OIDC_CLIENT_ID=Gvm_BfObaUztxJi4DaPnjYtm1Fg  (copy-paste it; don't retype)
+   ```
+6. **Check the setup before signing in:**
+   ```bash
+   npm run check:int
+   ```
+   It should end with *All checks passed*. It also prints an `/authorize` link: open it in your browser. A GOV.UK One Login sign-in page means the client ID, redirect URL and scopes are accepted.
+7. **Sign in for real:** `npm run dev:int`, open <http://localhost:8080>, and select *Sign in*. The first time, create a GOV.UK One Login test account with an email you can read (Gmail `+1` aliases work). For automated tests, choose the authenticator app and keep its TOTP secret; see [`onboarding-examples/tools/totp`](https://github.com/govuk-one-login/onboarding-examples/tree/main/tools/totp).
+8. **Identity journey:** set *Prove user's identities* to **Yes** on assent and add the `coreIdentityJWT`, `returnCode` and `address` claims, then use *Prove identity* in the app.
 
 > [!IMPORTANT]
 > You can't complete a P2 identity journey in integration without **fictional test identities and their KBV answers**. Email govuk-one-login@digital.cabinet-office.gov.uk early.
+
+### Troubleshooting: what we hit
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `/token` → `invalid_client`, "Client authentication failed" | Client ID retyped with a zero instead of a capital O. This also happens if the registered public key doesn't pair with your private key, or the key change wasn't confirmed. | Copy-paste the client ID from the admin tool. Re-paste the public key and select **Confirm**. `check:int` confirms which. |
+| `/authorize` returns an empty **HTTP 202** to scripts and `curl` | One Login puts `/authorize` behind an AWS WAF challenge (`x-amzn-waf-action: challenge`) that only real browsers pass. It says nothing about your config. | Test `/authorize` in a browser. Don't try to script around the challenge. |
+| Node `fetch` fails with `ENOTFOUND` behind a corporate proxy | Node's built-in `fetch` ignores `HTTPS_PROXY` | The `dev:int` and `check:int` scripts set `NODE_USE_ENV_PROXY=1` (Node ≥ 22.21) |
+| Sign-in fails with `invalid_scope` | App asks for a scope not ticked on the client | Match `OIDC_SCOPES` in `.env.integration` to the admin tool |
 
 > [!NOTE]
 > The security test stays simulator-only: the integration environment can't inject errors.
@@ -232,7 +270,7 @@ Nothing here blocks the local experiment. The two production lead times are the 
 
 | What we need | From | Needed for | Lead time | Blocks local? |
 |---|---|---|---|---|
-| Government email + UK mobile to register | A civil servant on our side or a partner department | Integration | Minutes, once we have the person | No |
+| Government email + UK mobile to register | A civil servant on our side or a partner department | Integration | ✅ Done: assent registered | No |
 | A stable owner for the client config | A long-lived team member | Integration onwards | Decide up front | No |
 | Fictional P2 test identities + KBV answers | GOV.UK One Login team (govuk-one-login@digital.cabinet-office.gov.uk) | Identity journeys in integration | Not stated; **ask early** | No |
 | What each `returnCode` means | GOV.UK One Login team (same mailbox; shared on request) | Handling failed identity checks | Not stated | No |

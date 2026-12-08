@@ -12,14 +12,12 @@ variable "github_repo" {
   type        = string
   default     = "digipete/govuk-one-login-experiment"
 }
+# Newer repositories send an OIDC subject like repo:owner@ownerId/name@repoId:environment:dev.
+# The numeric IDs never change, even if the repository is renamed or its name reused.
 variable "github_repo_ids" {
-  description = <<-EOT
-    Numeric GitHub IDs of the owner and repository ("ownerId/repoId"). Newer repositories send
-    an OIDC subject like repo:owner@ownerId/name@repoId:environment:dev; the IDs never change,
-    even if the repository is renamed or the name is reused. Empty: accept only the older format.
-  EOT
-  type    = string
-  default = "10462419/1478054513"
+  description = "Numeric GitHub IDs as ownerId/repoId. Empty: accept only the repo:owner/name subject format"
+  type        = string
+  default     = "10462419/1478054513"
 }
 variable "github_environments" {
   description = "GitHub Environments allowed to assume the deploy role"

@@ -31,7 +31,13 @@ Object.entries({
 }).forEach(([k, v]) => auth.searchParams.set(k, v));
 const ar = await fetch(auth, { headers: UA, redirect: "manual" });
 const loc = ar.headers.get("location") ?? "";
-if (ar.status === 302 && !loc.startsWith(config.redirectUri)) {
+if (ar.headers.get("x-amzn-waf-action") === "challenge") {
+  // /authorize is behind a browser-only WAF challenge: a script can't learn anything here.
+  console.log("  check /authorize is browser-only (WAF challenge). Open this URL in your browser:");
+  console.log(`        ${auth.href}`);
+  console.log("        Accepted = a GOV.UK One Login sign-in page. Rejected = an error page,");
+  console.log(`        or a redirect to ${config.redirectUri}?error=...`);
+} else if (ar.status === 302 && !loc.startsWith(config.redirectUri)) {
   ok(`/authorize accepted client_id, redirect_uri and scopes (302 to ${new URL(loc, auth).host})`);
 } else if (loc.startsWith(config.redirectUri)) {
   const p = new URL(loc).searchParams;

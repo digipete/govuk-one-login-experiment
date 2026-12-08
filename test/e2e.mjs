@@ -10,7 +10,10 @@ const expectError = process.env.EXPECT_ERROR === "1";
 const shots = process.env.SCREENSHOT_DIR;
 
 const browser = await chromium.launch();
-const page = await browser.newPage();
+const creds = process.env.PROTOTYPE_USERNAME
+  ? { httpCredentials: { username: process.env.PROTOTYPE_USERNAME, password: process.env.PROTOTYPE_PASSWORD } }
+  : {};
+const page = await browser.newPage(creds);
 const step = async (name, fn) => {
   await fn();
   console.log(`  ok - ${name}`);

@@ -74,6 +74,24 @@ run "dev_with_simulator" {
     condition     = length(aws_cloudwatch_metric_alarm.this) == 8
     error_message = "expected 8 alarms with the simulator"
   }
+  assert {
+    condition     = aws_lambda_function.app.environment[0].variables.PROTOTYPE_USERNAME == "prototype" && !contains(keys(aws_lambda_function.app.environment[0].variables), "ALLOW_PUBLIC")
+    error_message = "the prototype must be password-protected by default"
+  }
+}
+
+run "deliberately_public" {
+  command = plan
+  variables {
+    env                        = "dev"
+    use_simulator              = true
+    simulator_image_uri        = "123456789012.dkr.ecr.eu-west-2.amazonaws.com/govuk-ol-simulator@sha256:0000"
+    require_prototype_password = false
+  }
+  assert {
+    condition     = aws_lambda_function.app.environment[0].variables.ALLOW_PUBLIC == "true" && !contains(keys(aws_lambda_function.app.environment[0].variables), "PROTOTYPE_USERNAME")
+    error_message = "require_prototype_password=false must set ALLOW_PUBLIC and drop the password"
+  }
 }
 
 run "integration_real_one_login" {

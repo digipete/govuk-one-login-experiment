@@ -4,6 +4,8 @@ A minimal, readable relying party (Node 22, Express, `openid-client` v6, `jose`)
 
 **Read the guide first:** the [team page](https://claude.ai/artifact/Bp7sX7cp2DqQZqChCaps7w) (private until shared with you; ask the owner for access) or the same content in [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md). It has the step-by-step guide, the decisions you need to make, and who we depend on.
 
+**See the user's journey:** the [plain-English walkthrough](https://digipete.github.io/govuk-one-login-experiment/) of signing in and proving your identity, screen by screen. It's published from [`docs/index.html`](docs/index.html) with GitHub Pages.
+
 ## Quick start (simulator)
 
 ```bash
@@ -30,6 +32,10 @@ cp .env.integration.example .env.integration   # fill in from the client's admin
 npm run check:int   # proves client ID, redirect URL and key are accepted by real One Login
 npm run dev:int     # then sign in for real at http://localhost:8080
 ```
+
+## Hosting it
+
+To put the prototype on the web behind a password, see [docs/HOSTING.md](docs/HOSTING.md). It uses Render via [`render.yaml`](render.yaml), but any Node 22 host works. GitHub Pages can't run it, because the private key has to stay on a server.
 
 ## Running on AWS
 
@@ -62,4 +68,4 @@ AWS_PROFILE=newacct bash scripts/aws/teardown.sh all  # remove everything
 | `scripts/` | Key generation, simulator launcher, security test, Lambda packaging; `scripts/aws/` bootstrap, deploy, teardown, inventory |
 | `compose.yaml` | Docker Compose alternative for the simulator |
 
-Not production-ready by design: no back-channel logout, no JWKS endpoint for our keys, no custom domain or WAF. Locally, sessions and users are in memory; on AWS they are in DynamoDB. See section 7 of the guide.
+Not production-ready by design: no back-channel logout, no JWKS endpoint for our keys, no custom domain or WAF. Locally and on Render, sessions and users are in memory on a single instance; on AWS they are in DynamoDB. See Phase 3 of the guide.

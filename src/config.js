@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-// Two ways to run:
+// Three ways to run:
 //  - locally: values from an --env-file, private key from ./keys
-//  - on AWS Lambda: secrets fetched from Secrets Manager at cold start (never in env vars)
+//  - on a Node host such as Render: secrets in environment variables (see docs/HOSTING.md)
+//  - on AWS Lambda: secrets fetched from Secrets Manager at cold start (see docs/AWS-DEPLOYMENT.md)
 export const onLambda = Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
 
 function required(name) {
@@ -20,15 +21,18 @@ async function readSecret(arn) {
   return out.SecretString;
 }
 
+// Private key: on AWS from Secrets Manager; on a host, the PEM in the OIDC_PRIVATE_KEY secret
+// (real line breaks or literal "\n" both work); locally, OIDC_PRIVATE_KEY_FILE in ./keys.
 async function loadPrivateKey() {
   if (process.env.OIDC_PRIVATE_KEY_SECRET_ARN) return readSecret(process.env.OIDC_PRIVATE_KEY_SECRET_ARN);
+  if (process.env.OIDC_PRIVATE_KEY) return process.env.OIDC_PRIVATE_KEY.replace(/\\n/g, "\n").trim() + "\n";
   const file = resolve(required("OIDC_PRIVATE_KEY_FILE"));
   try {
     return readFileSync(file, "utf8");
   } catch {
     throw new Error(
       `Private key not found at ${file}. Run \`npm run keys\` (simulator) or ` +
-        "`bash scripts/generate-keys.sh integration` first."
+        "`bash scripts/generate-keys.sh integration` first, or set OIDC_PRIVATE_KEY."
     );
   }
 }
@@ -38,7 +42,30 @@ async function loadSessionSecret() {
   return required("SESSION_SECRET");
 }
 
-const [privateKeyPem, sessionSecret] = await Promise.all([loadPrivateKey(), loadSessionSecret()]);
+async function loadPrototypePassword() {
+  if (process.env.PROTOTYPE_PASSWORD_SECRET_ARN) return readSecret(process.env.PROTOTYPE_PASSWORD_SECRET_ARN);
+  return process.env.PROTOTYPE_PASSWORD;
+}
+
+const [privateKeyPem, sessionSecret, prototypePassword] = await Promise.all([
+  loadPrivateKey(),
+  loadSessionSecret(),
+  loadPrototypePassword(),
+]);
+
+// BASE_URL wins; on Render the service's public https address is provided automatically.
+const baseUrl = (process.env.BASE_URL ?? process.env.RENDER_EXTERNAL_URL ?? "").replace(/\/$/, "");
+if (!baseUrl) throw new Error("Missing required environment variable BASE_URL");
+const isHttps = baseUrl.startsWith("https://");
+
+const prototypeUser = process.env.PROTOTYPE_USERNAME;
+if (isHttps && !(prototypeUser && prototypePassword) && process.env.ALLOW_PUBLIC !== "true") {
+  throw new Error(
+    "Refusing to start on a public https address without PROTOTYPE_USERNAME and PROTOTYPE_PASSWORD " +
+      "(set ALLOW_PUBLIC=true to override deliberately)."
+  );
+}
+if (isHttps && sessionSecret.length < 32) throw new Error("SESSION_SECRET must be at least 32 characters when hosted");
 
 const allowInsecureHttp = process.env.ALLOW_INSECURE_HTTP === "true";
 const internalAuth = process.env.INTERNAL_AUTH ?? "iam";
@@ -49,7 +76,6 @@ if (onLambda && (internalAuth !== "iam" || allowInsecureHttp)) {
 
 const envName = process.env.ENV_NAME ?? "local";
 
-const baseUrl = required("BASE_URL").replace(/\/$/, "");
 // Must match EXACTLY one of the URLs registered for the client in the admin tool.
 const redirectUri = process.env.OIDC_REDIRECT_URI ?? `${baseUrl}/oidc/authorization-code/callback`;
 const postLogoutRedirectUri = process.env.OIDC_POST_LOGOUT_REDIRECT_URI ?? `${baseUrl}/signed-out`;
@@ -58,6 +84,9 @@ export const config = {
   envName,
   port: Number(process.env.PORT ?? 8080),
   baseUrl,
+  isHttps,
+  // Optional password on the whole prototype (HTTP basic auth). Required when hosted.
+  basicAuth: prototypeUser && prototypePassword ? { user: prototypeUser, pass: prototypePassword } : null,
   redirectUri,
   postLogoutRedirectUri,
   // ES256 is One Login's default; RS256 only if the client config says so.
@@ -78,7 +107,7 @@ export const config = {
   // "iam": /internal/* must have been authorised by API Gateway IAM (SigV4). "none": local dev only.
   internalAuth,
   // One Login returns 403 if User-Agent is missing; identify ourselves consistently.
-  userAgent: `govuk-one-login-experiment/0.2.0 (${envName})`,
+  userAgent: `govuk-one-login-experiment/0.2.0 (${envName}; ${baseUrl})`,
 };
 
 // Routes are derived from the registered URLs so they can never drift apart.

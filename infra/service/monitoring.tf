@@ -27,8 +27,11 @@ resource "aws_iam_role_policy" "healthcheck" {
   role = aws_iam_role.healthcheck.id
   name = "logs"
   policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = [{ Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.healthcheck.arn}:*" }]
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.healthcheck.arn}:*" },
+      { Effect = "Allow", Action = "secretsmanager:GetSecretValue", Resource = aws_secretsmanager_secret.prototype_password.arn }
+    ]
   })
 }
 resource "aws_cloudwatch_log_group" "healthcheck" {
@@ -50,7 +53,13 @@ resource "aws_lambda_function" "healthcheck" {
     log_group  = aws_cloudwatch_log_group.healthcheck.name
   }
   environment {
-    variables = { APP_URL = local.app_url, OIDC_ISSUER = local.oidc_issuer, ENV_NAME = var.env }
+    variables = merge(
+      { APP_URL = local.app_url, OIDC_ISSUER = local.oidc_issuer, ENV_NAME = var.env },
+      var.require_prototype_password ? {
+        PROTOTYPE_USERNAME            = var.prototype_username
+        PROTOTYPE_PASSWORD_SECRET_ARN = aws_secretsmanager_secret.prototype_password.arn
+      } : {}
+    )
   }
   depends_on = [aws_iam_role_policy.healthcheck]
 }

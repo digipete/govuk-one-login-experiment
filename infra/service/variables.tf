@@ -86,3 +86,14 @@ variable "log_retention_days" {
   type    = number
   default = 30
 }
+
+variable "require_prototype_password" {
+  description = "Put the prototype behind HTTP basic auth (password generated into Secrets Manager). Set false only to make it deliberately public."
+  type        = bool
+  default     = true
+}
+variable "prototype_username" {
+  description = "User name for the prototype's HTTP basic auth"
+  type        = string
+  default     = "prototype"
+}

@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>One Login User Journey</title>
+<meta name="description" content="A plain-English, step-by-step walkthrough of signing in with GOV.UK One Login and proving your identity, using the Assent prototype as the example.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday explainer for non-technical colleagues, shown in a demo
+   IDEA a storyboard: a route of five stages with one tick per screen, and a sketched browser showing each screen
+   PICTURE the browser frame with a wireframe of the current screen, the element you act on ringed in cobalt
+   COLOUR white ground, cobalt #1240e0 for Assent and the action, neutral greys for One Login sketches, pale #eef2ff zones; night #0a0d18
+   TYPE Space Grotesk 600 + Inter
+   LAYOUT laptop: title strip, route bar, then frame left (58%) with narration right; phone: route, frame, controls, narration */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0d1020,#e8ebf7);--muted:light-dark(#545b70,#a3aac0);--cob:light-dark(#1240e0,#7b97ff);--cobink:#fff;--zone:light-dark(#eef2ff,#121a38);--rule:light-dark(#d9ddea,#262d48);--sk:light-dark(#f6f7fa,#141828);--skline:light-dark(#c9ceda,#333a55);--skink:light-dark(#2b3042,#d5d9e8);--ol:light-dark(#5b6275,#8890a6);--ok:light-dark(#0b7a46,#4fd393)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;margin:0;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",system-ui,sans-serif;letter-spacing:-.02em;line-height:1.08;margin:0}
+h1{font-size:clamp(32px,4.6vw,48px);font-weight:700}
+h2{font-size:clamp(24px,3vw,32px);font-weight:600;margin-bottom:14px}
+p{margin:0 0 12px}
+code{font:13px ui-monospace,Menlo,monospace;background:var(--zone);padding:1px 5px;border-radius:3px;overflow-wrap:anywhere}
+.band{padding-block:clamp(24px,3.5vw,52px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.strip{background:var(--cob);color:var(--cobink);margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + clamp(24px,3.5vw,44px))}
+.strip .wrap{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:28px;align-items:end}
+.strip p{color:#dde5ff;font-size:17px;margin:12px 0 0;max-width:62ch}
+.strip .aside{font-size:15px;color:#dde5ff;border-left:3px solid #fff;padding-left:14px}
+.route{display:grid;grid-template-columns:var(--cols);gap:6px;margin-bottom:22px}
+.stage{display:grid;gap:6px}
+.stage button{all:unset;cursor:pointer;font:600 14px "Space Grotesk",sans-serif;color:var(--muted);padding:2px 0}
+.stage.on button{color:var(--cob)}
+.ticks{display:flex;gap:3px}
+.tick{flex:1;height:8px;border-radius:2px;background:var(--rule);cursor:pointer;border:0;padding:0}
+.tick.past{background:color-mix(in srgb,var(--cob) 45%,var(--rule))}
+.tick.now{background:var(--cob)}
+.stagebox{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);grid-template-areas:"frame text" "ctrl text";gap:18px 36px;align-items:start}
+.frame{grid-area:frame;border:1px solid var(--skline);border-radius:10px;overflow:hidden;background:var(--sk)}
+.bar{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--skline);background:var(--bg)}
+.dots{display:flex;gap:5px}.dots i{width:9px;height:9px;border-radius:50%;background:var(--skline)}
+.addr{flex:1;font-size:13px;color:var(--muted);background:var(--sk);border:1px solid var(--skline);border-radius:5px;padding:3px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.who{font:600 13px Inter,sans-serif;padding:7px 18px;color:#fff;display:flex;justify-content:space-between;gap:10px}
+.who.assent{background:var(--cob)}.who.ol{background:var(--ol)}
+.who span{opacity:.85;font-weight:500}
+.screen{padding:22px 24px 28px;min-height:330px;color:var(--skink)}
+.screen h3{font-size:24px;margin-bottom:14px;color:var(--skink)}
+.screen p{font-size:15px}
+.fld{margin-bottom:14px}
+.fld label{display:block;font-weight:600;font-size:14px;margin-bottom:5px}
+.inp{border:2px solid var(--skline);background:var(--bg);border-radius:4px;padding:8px 10px;font-size:15px;min-height:40px;max-width:360px}
+.opt{display:flex;gap:10px;align-items:center;padding:7px 0;font-size:15px}
+.opt i{width:20px;height:20px;border:2px solid var(--skline);border-radius:50%;flex:none;background:var(--bg)}
+.opt.sel i{border-color:var(--skink);background:radial-gradient(circle,var(--skink) 0 4px,var(--bg) 5px)}
+.opt.box i{border-radius:3px}.opt.box.sel i{background:var(--skink)}
+.btn{display:inline-block;background:var(--skink);color:var(--sk);font-weight:600;font-size:15px;padding:9px 16px;border-radius:4px;margin:6px 10px 0 0}
+.btn.sec{background:transparent;color:var(--skink);border:2px solid var(--skline)}
+.lnk{text-decoration:underline;font-size:15px}
+.sum{border-top:1px solid var(--skline);margin:6px 0 14px;max-width:440px}
+.sum div{display:grid;grid-template-columns:9em minmax(0,1fr);gap:10px;padding:8px 0;border-bottom:1px solid var(--skline);font-size:15px}
+.sum b{font-weight:600}
+.card{border:1px solid var(--skline);background:var(--bg);border-radius:6px;padding:14px 16px;max-width:440px;margin-top:8px}
+.ok{color:var(--ok);font-weight:600}
+.focus{outline:3px solid var(--cob);outline-offset:3px;border-radius:4px;animation:pulse 1.8s ease-in-out 2}
+@keyframes pulse{50%{outline-offset:7px}}
+@media(prefers-reduced-motion:reduce){.focus{animation:none}}
+.ctrl{grid-area:ctrl;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ctrl button{font:600 15px Inter,sans-serif;padding:11px 18px;border-radius:6px;border:2px solid var(--cob);background:var(--cob);color:var(--cobink);cursor:pointer;min-height:44px}
+.ctrl button.back{background:transparent;color:var(--cob)}
+.ctrl button:disabled{opacity:.35;cursor:default}
+.ctrl button:focus-visible,.stage button:focus-visible,.glance button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.count{color:var(--muted);font-size:14px;margin-left:auto;font-variant-numeric:tabular-nums}
+.text{grid-area:text}
+.chap{font:600 14px "Space Grotesk",sans-serif;color:var(--cob);margin-bottom:6px}
+.text h2{margin-bottom:18px}
+.blk{padding:14px 0;border-top:1px solid var(--rule)}
+.blk h4{margin:0 0 4px;font-size:15px;font-weight:600}
+.blk p{margin:0}
+.tech{margin-top:16px;padding:12px 14px;background:var(--zone);border-radius:6px;font-size:14px;color:var(--muted)}
+.tech b{color:var(--ink);font-weight:600}
+.alt{background:var(--zone)}
+.glance{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:24px}
+.glance h3{font-size:17px;margin-bottom:8px}
+.glance ol{margin:0;padding:0;list-style:none}
+.glance button{all:unset;cursor:pointer;display:grid;grid-template-columns:2.2em minmax(0,1fr);padding:5px 0;font-size:15px;border-bottom:1px solid var(--rule);width:100%}
+.glance button span{color:var(--muted);font-variant-numeric:tabular-nums}
+.glance button.now{color:var(--cob);font-weight:600}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{text-align:left;font-weight:600;color:var(--muted);font-size:14px;border-bottom:2px solid var(--ink);padding:8px 10px 8px 0}
+td{border-bottom:1px solid var(--rule);padding:10px 10px 10px 0;vertical-align:top}
+td:first-child{font-weight:600}
+.what{display:grid;gap:12px}
+.what div{padding:14px 16px;border:1px solid var(--rule);border-radius:8px}
+.what h3{font-size:17px;margin-bottom:4px}
+.what p{margin:0;font-size:15px}
+footer{border-top:1px solid var(--rule);color:var(--muted);font-size:14px}
+@media(max-width:860px){.strip .wrap,.two{grid-template-columns:minmax(0,1fr);gap:16px}.stagebox{grid-template-columns:minmax(0,1fr);grid-template-areas:"frame" "ctrl" "text";gap:16px}}
+.rlabel{display:none;font:600 15px "Space Grotesk",sans-serif;color:var(--cob);margin-bottom:8px}
+@media(max-width:600px){.screen{padding:18px 16px 22px;min-height:300px}.screen h3{font-size:21px}.stage button{display:none}.rlabel{display:block}.route{gap:4px;margin-bottom:16px}.sum div{grid-template-columns:7em minmax(0,1fr)}.addr{font-size:12px}}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header class="band strip">
+  <div class="wrap">
+    <div>
+      <h1>Signing in and proving who you are</h1>
+      <p>A screen-by-screen walk through what someone sees when they use GOV.UK One Login to sign in to <b>Assent</b>, our prototype, and then prove their identity. Each step says what they do and what happens behind the scenes, in plain English.</p>
+    </div>
+    <p class="aside">The screens are simplified sketches, not the real GOV.UK One Login pages. The steps follow the GOV.UK One Login documentation. The person, email and documents are made up.</p>
+  </div>
+</header>
+
+<main class="band">
+  <div class="wrap">
+    <div class="rlabel" id="rlabel"></div>
+    <nav class="route" id="route" aria-label="Journey stages"></nav>
+    <div class="stagebox">
+      <div class="frame" aria-live="polite">
+        <div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="addr" id="addr"></div></div>
+        <div class="who" id="who"></div>
+        <div class="screen" id="screen"></div>
+      </div>
+      <div class="ctrl">
+        <button class="back" id="prev" type="button">Back</button>
+        <button id="next" type="button">Next step</button>
+        <span class="count" id="count"></span>
+      </div>
+      <div class="text">
+        <div class="chap" id="chap"></div>
+        <h2 id="title"></h2>
+        <div class="blk"><h4>What you do</h4><p id="do"></p></div>
+        <div class="blk"><h4>Behind the scenes</h4><p id="behind"></p></div>
+        <div class="tech" id="tech"></div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<section class="band alt">
+  <div class="wrap">
+    <h2>The whole journey at a glance</h2>
+    <p>Select any step to jump to it. Someone who already has a GOV.UK One Login from another government service skips most of stage 2: they sign in with their email, password and a security code.</p>
+    <div class="glance" id="glance"></div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap two">
+    <div>
+      <h2>What Assent learns about you</h2>
+      <p>Assent only gets what it asks for, and only after you've signed in or proved your identity. It never sees your password, security codes or answers to security questions.</p>
+      <div class="scroll">
+      <table>
+        <thead><tr><th>After</th><th>Assent receives</th></tr></thead>
+        <tbody>
+          <tr><td>Signing in</td><td>A unique reference for you (the same every time you return), your email address, and your phone number if you get codes by text</td></tr>
+          <tr><td>Proving your identity</td><td>Your name, date of birth and address, in a separately sealed record that Assent checks came from GOV.UK One Login and is about the person who signed in</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+    <div>
+      <h2>If things don't go to plan</h2>
+      <div class="what">
+        <div><h3>No photo ID, or no smartphone</h3><p>One Login offers other routes. Some people prove their identity in person at a Post Office instead; they have 16 days to do it, then return to Assent.</p></div>
+        <div><h3>Identity can't be confirmed</h3><p>Assent is told it couldn't be confirmed, with a reason code, instead of receiving identity details. Assent should then explain what to do next and where to get help.</p></div>
+        <div><h3>Already signed in elsewhere</h3><p>If you signed in to One Login recently on the same browser, you may go straight back to Assent without entering anything.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer class="band">
+  <div class="wrap">
+    <p>Source: GOV.UK One Login technical documentation, mainly "Using the integration environment for end-to-end testing", "Authenticate your user", "Prove your user's identity" and the in-person identity check guidance (docs.sign-in.service.gov.uk, read 8 December 2026). Screen wording is paraphrased and layouts are simplified; the real service may differ and changes over time.</p>
+    <p>In the integration (test) environment, identity is proved with fictional test people supplied by the One Login team, not real documents.</p>
+    <p>Code and setup guide: <a href="https://github.com/digipete/govuk-one-login-experiment">github.com/digipete/govuk-one-login-experiment</a>.</p>
+  </div>
+</footer>
+
+<script>
+{
+const STAGES=[
+ {id:"a",name:"1. Start at Assent"},
+ {id:"b",name:"2. Create a One Login"},
+ {id:"c",name:"3. Back at Assent"},
+ {id:"d",name:"4. Prove your identity"},
+ {id:"e",name:"5. Finish"}];
+const A="assent",O="ol";
+// Screen parts: [type, ...]. A trailing "!" marks the part the user acts on.
+const S=[
+{st:"a",at:A,t:"Start at Assent",
+ scr:[["h","Assent"],["p","Sign in to continue to your application."],["btn","Sign in with GOV.UK One Login","!"]],
+ do:"Select Sign in with GOV.UK One Login.",
+ bh:"Assent sends you to GOV.UK One Login and asks for a medium-strength sign-in: a password plus a security code.",
+ tech:"Redirect to <code>/authorize</code> with <code>vtr=[\"Cl.Cm\"]</code>, <code>state</code> and <code>nonce</code>."},
+{st:"b",at:O,t:"Create an account or sign in",
+ scr:[["h","Create a GOV.UK One Login or sign in"],["p","You can use the same GOV.UK One Login for other government services."],["btn","Create a GOV.UK One Login","!"],["btn2","Sign in"]],
+ do:"First time? Select Create a GOV.UK One Login. If you already have one, select Sign in instead.",
+ bh:"You are now on GOV.UK One Login, not Assent. Nothing you type from here goes to Assent.",
+ tech:"Hosted by One Login. Assent is not involved until you return."},
+{st:"b",at:O,t:"Enter your email address",
+ scr:[["h","Enter your email address"],["in","Email address","kim.example@example.com","!"],["btn","Continue"]],
+ do:"Type your email address and select Continue.",
+ bh:"One Login will email you a code to check the address really is yours.",
+ tech:"Assent can later receive this as the <code>email</code> claim, if it asked for the email scope."},
+{st:"b",at:O,t:"Check your email",
+ scr:[["h","Check your email"],["p","We have sent a 6-digit security code to kim.example@example.com."],["in","Enter the 6-digit security code","482913","!"],["btn","Continue"]],
+ do:"Open the email titled 'Your security code for your GOV.UK One Login' and type in the code.",
+ bh:"Entering the code proves you can read that inbox.",
+ tech:"The email is always verified, so <code>email_verified</code> is always true."},
+{st:"b",at:O,t:"Create a password",
+ scr:[["h","Create your password"],["in","Password","••••••••••••","!"],["in","Confirm password","••••••••••••"],["btn","Continue"]],
+ do:"Choose a password and type it twice.",
+ bh:"The password stays with One Login. Assent never sees it.",
+ tech:"Assent only ever gets tokens, never credentials."},
+{st:"b",at:O,t:"Choose how to get security codes",
+ scr:[["h","Choose how to get security codes"],["p","You'll need a code each time you sign in."],["rad",["Text message","Authenticator app for smartphone, tablet or computer"],0,"!"],["btn","Continue"]],
+ do:"Pick text message or an authenticator app, then Continue.",
+ bh:"This second check, on top of your password, is what makes the sign-in medium strength.",
+ tech:"Two-factor authentication: the <code>Cm</code> in <code>Cl.Cm</code>."},
+{st:"b",at:O,t:"Set up your phone",
+ scr:[["h","Enter your mobile phone number"],["in","UK mobile phone number","07700 900123"],["in","Enter the 6-digit code we sent","591307","!"],["btn","Continue"]],
+ do:"Enter your mobile number, then the code sent to it by text.",
+ bh:"One Login now knows it can reach you on that phone for future sign-ins.",
+ tech:"Assent can receive this as <code>phone_number</code> if it asked for the phone scope."},
+{st:"b",at:O,t:"Account created",
+ scr:[["h","You've created your GOV.UK One Login"],["p","You can now continue to Assent."],["btn","Continue","!"]],
+ do:"Select Continue.",
+ bh:"One Login sends you back to Assent with a one-time pass. Assent swaps it for a sealed note saying who you are, checks the seal really is One Login's, then asks for your email and phone.",
+ tech:"Authorisation code to <code>/token</code> (signed client assertion), ID token signature, issuer, audience, nonce and <code>vot</code> checked, then <code>/userinfo</code>."},
+{st:"c",at:A,t:"Signed in to Assent",
+ scr:[["h","You're signed in"],["p","Signed in as kim.example@example.com"],["card",[["b","Prove your identity"],["p","You need to do this before you can submit an application."],["btn","Prove your identity","!"]]],["lnk","Sign out"]],
+ do:"You can use Assent now. When you need to do something that requires proof of who you are, select Prove your identity.",
+ bh:"Assent has a unique reference for you, plus your email and phone. It doesn't know your name yet.",
+ tech:"Assent links One Login's <code>sub</code> to its own user ID rather than using email as the key."},
+{st:"d",at:O,t:"Start proving your identity",
+ scr:[["h","You need to prove your identity"],["p","You'll need to answer some questions and may need photo ID."],["btn","Continue","!"]],
+ do:"Select Continue.",
+ bh:"Assent has made a second request, this time asking for medium confidence in who you are. You stay signed in, so you won't need your password again.",
+ tech:"Second <code>/authorize</code> with <code>vtr=[\"Cl.Cm.P2\"]</code> and a <code>claims</code> request for identity, address and return code."},
+{st:"d",at:O,t:"Do you have photo ID?",
+ scr:[["h","Do you have a photo ID?"],["p","For example a UK passport or UK photocard driving licence."],["rad",["Yes","No"],0,"!"],["btn","Continue"]],
+ do:"Select Yes, then Continue.",
+ bh:"Answering No leads to other routes, such as proving your identity in person at a Post Office.",
+ tech:"One Login chooses the route; Assent's request is the same either way."},
+{st:"d",at:O,t:"Choose how to do it",
+ scr:[["h","Are you on a computer or tablet?"],["rad",["Yes, I am on a computer or tablet","No, I am on a smartphone"],0],["h4","Do you have a smartphone you can use?"],["rad",["I don't have either of these","Yes"],0,"!"],["btn","Continue"]],
+ do:"This walk-through follows the computer route used in testing: say you're on a computer, and that you don't have a smartphone to use.",
+ bh:"People with a suitable smartphone may be offered a route that uses their phone instead.",
+ tech:"The route taken here matches the test steps in the One Login documentation."},
+{st:"d",at:O,t:"Choose your photo ID",
+ scr:[["h","Which photo ID will you use?"],["rad",["UK photocard driving licence","UK passport"],1,"!"],["btn","Continue"]],
+ do:"Pick the document you have to hand.",
+ bh:"One Login will check the details you enter against official records for that document.",
+ tech:"Assent can ask for the passport or driving licence details as separate claims, but doesn't here."},
+{st:"d",at:O,t:"Enter your passport details",
+ scr:[["h","Enter your details exactly as they appear on your UK passport"],["in","Surname","EXAMPLE"],["in","Given names","KIM"],["in","Date of birth","14 03 1986"],["in","Passport number","123456789","!"],["in","Expiry date","09 07 2031"],["btn","Continue"]],
+ do:"Copy the details from your passport, then Continue.",
+ bh:"One Login checks that this passport exists and matches the details given.",
+ tech:"In the test environment these come from a fictional test person."},
+{st:"d",at:O,t:"Find your address",
+ scr:[["h","Enter your home address"],["in","Postcode","AB1 2CD"],["in","Choose your address","26 Example Road, Sampletown","!"],["in","When did you start living here?","2015"],["btn","Continue"]],
+ do:"Enter your postcode, select Find address, pick yours from the list, and say what year you moved in.",
+ bh:"Your address is checked as part of confirming who you are.",
+ tech:"Returned to Assent as the <code>address</code> claim."},
+{st:"d",at:O,t:"Check your details",
+ scr:[["h","Check your details"],["sum",[["Name","Kim Example"],["Date of birth","14 March 1986"],["Address","26 Example Road, Sampletown, AB1 2CD"],["Photo ID","UK passport"]]],["chk","I confirm my details are correct","!"],["btn","Continue"]],
+ do:"Read through, tick I confirm my details are correct, then Continue.",
+ bh:"Last chance to fix a typo before the checks run.",
+ tech:""},
+{st:"d",at:O,t:"Answer security questions",
+ scr:[["h","Answer security questions"],["p","These are questions only you should know the answers to. Example question:"],["h4","Which of these is the name of a bank you have an account with?"],["rad",["Example Bank","Sample Building Society","None of these"],0,"!"],["btn","Continue"]],
+ do:"Answer each question. You need to get 3 right, and you can get at most 1 wrong.",
+ bh:"These questions add confidence that you are the person on the passport, not just someone holding their details.",
+ tech:"Knowledge-based verification (KBV). The question shown is a made-up example."},
+{st:"d",at:O,t:"Identity proved",
+ scr:[["h","You've proved your identity"],["p","You can now continue to Assent."],["btn","Continue","!"]],
+ do:"Select Continue.",
+ bh:"You return to Assent. As well as your email and phone, Assent now receives a separately sealed record of your identity. It checks the seal against keys One Login publishes, and that the record is about the same person who signed in.",
+ tech:"<code>coreIdentityJWT</code> verified with the key from One Login's DID document; <code>sub</code>, issuer, audience and expiry checked."},
+{st:"e",at:A,t:"Identity confirmed at Assent",
+ scr:[["h","Your identity is confirmed"],["p",["ok","Proved: medium confidence"]],["sum",[["Name","Kim Example"],["Date of birth","14 March 1986"],["Address","26 Example Road, Sampletown, AB1 2CD"]]],["btn","Continue to your application"],["lnk","Sign out","!"]],
+ do:"Carry on with the service. When you've finished, select Sign out.",
+ bh:"Assent now holds your name, date of birth and address, because it asked for exactly those and nothing more.",
+ tech:"Identity level <code>P2</code> sits inside the identity record; the sign-in token still says <code>Cl.Cm</code>."},
+{st:"e",at:A,t:"Signed out",
+ scr:[["h","You've signed out"],["p","You've signed out of Assent and GOV.UK One Login."],["btn","Sign in again"]],
+ do:"Nothing more to do. It's safe to close the browser.",
+ bh:"Assent ends its own session, then asks One Login to end yours too. That matters on shared computers, because One Login's sign-in otherwise stays active even after the browser closes.",
+ tech:"Browser sent to One Login <code>/logout</code> with <code>id_token_hint</code>, then back to Assent's signed-out page."}
+];
+
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const f=x=>x==="!"?" focus":"";
+function part(p){
+ const [k,a,b,c]=p;
+ if(k==="h")return `<h3>${esc(a)}</h3>`;
+ if(k==="h4")return `<p style="font-weight:600;margin:10px 0 4px">${esc(a)}</p>`;
+ if(k==="p")return Array.isArray(a)?`<p class="ok">${esc(a[1])}</p>`:`<p>${esc(a)}</p>`;
+ if(k==="btn")return `<span class="btn${f(b)}">${esc(a)}</span>`;
+ if(k==="btn2")return `<span class="btn sec${f(b)}">${esc(a)}</span>`;
+ if(k==="lnk")return `<p style="margin-top:14px"><span class="lnk${f(b)}">${esc(a)}</span></p>`;
+ if(k==="in")return `<div class="fld"><label>${esc(a)}</label><div class="inp${f(c)}">${esc(b)}</div></div>`;
+ if(k==="rad")return `<div class="fld${f(c)}" style="display:inline-block;padding-right:8px">${a.map((o,i)=>`<div class="opt${i===b?" sel":""}"><i></i>${esc(o)}</div>`).join("")}</div>`;
+ if(k==="chk")return `<div class="opt box sel${f(b)}" style="display:inline-flex;padding-right:8px"><i></i>${esc(a)}</div><br>`;
+ if(k==="sum")return `<div class="sum">${a.map(r=>`<div><b>${esc(r[0])}</b><span>${esc(r[1])}</span></div>`).join("")}</div>`;
+ if(k==="card")return `<div class="card">${a.map(x=>x[0]==="b"?`<p style="font-weight:600;margin-bottom:4px">${esc(x[1])}</p>`:part(x)).join("")}</div>`;
+ return "";
+}
+const $=id=>document.getElementById(id);
+const stageOf=id=>STAGES.findIndex(s=>s.id===id);
+let cur=0;
+$("route").style.setProperty("--cols",STAGES.map(s=>`minmax(0,${S.filter(x=>x.st===s.id).length+1}fr)`).join(" "));
+function render(){
+ const s=S[cur],si=stageOf(s.st);
+ $("route").innerHTML=STAGES.map((st,i)=>{
+  const idx=S.map((x,j)=>x.st===st.id?j:-1).filter(j=>j>=0);
+  return `<div class="stage${i===si?" on":""}"><button type="button" data-go="${idx[0]}">${esc(st.name)}</button><div class="ticks">${idx.map(j=>`<button type="button" class="tick${j<cur?" past":""}${j===cur?" now":""}" data-go="${j}" aria-label="Step ${j+1}: ${esc(S[j].t)}"></button>`).join("")}</div></div>`;
+ }).join("");
+ $("addr").textContent=s.at===A?"Assent (our prototype service)":"GOV.UK One Login";
+ $("who").className="who "+(s.at===A?"assent":"ol");
+ $("who").innerHTML=s.at===A?"Assent <span>our service</span>":"GOV.UK One Login <span>sketch, not the real screen</span>";
+ $("screen").innerHTML=s.scr.map(part).join("");
+ $("chap").textContent=STAGES[si].name;
+ $("rlabel").textContent=`${STAGES[si].name} · step ${cur+1} of ${S.length}`;
+ $("title").textContent=s.t;
+ $("do").textContent=s.do;
+ $("behind").textContent=s.bh;
+ $("tech").hidden=!s.tech;
+ $("tech").innerHTML=s.tech?`<b>For the technically curious:</b> ${s.tech}`:"";
+ $("count").textContent=`Step ${cur+1} of ${S.length}`;
+ $("prev").disabled=cur===0;
+ $("next").textContent=cur===S.length-1?"Start again":"Next step";
+ document.querySelectorAll("#glance button").forEach(b=>b.classList.toggle("now",+b.dataset.go===cur));
+}
+$("glance").innerHTML=STAGES.map(st=>`<div><h3>${esc(st.name)}</h3><ol>${S.map((x,j)=>x.st===st.id?`<li><button type="button" data-go="${j}"><span>${j+1}</span>${esc(x.t)}</button></li>`:"").join("")}</ol></div>`).join("");
+function go(n,scroll){cur=(n+S.length)%S.length;render();if(scroll)$("route").scrollIntoView({behavior:"smooth",block:"start"})}
+$("prev").onclick=()=>cur>0&&go(cur-1);
+$("next").onclick=()=>go(cur===S.length-1?0:cur+1);
+document.addEventListener("click",e=>{const b=e.target.closest("[data-go]");if(b)go(+b.dataset.go,!!b.closest("#glance"))});
+document.addEventListener("keydown",e=>{if(e.target.closest("input,textarea"))return;if(e.key==="ArrowRight"&&cur<S.length-1)go(cur+1);if(e.key==="ArrowLeft"&&cur>0)go(cur-1)});
+render();
+}
+</script>
+
+</body>
+</html>

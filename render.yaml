@@ -1,0 +1,42 @@
+# Render Blueprint: hosts the Assent prototype against the GOV.UK One Login
+# INTEGRATION (test) environment. See docs/HOSTING.md for the step-by-step.
+# Secrets marked `sync: false` are entered in the Render dashboard, never committed.
+services:
+  - type: web
+    name: assent-prototype
+    runtime: node
+    plan: free
+    region: frankfurt # nearest Render region to the UK
+    buildCommand: npm ci --omit=dev
+    startCommand: node src/server.js
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22.12.0"
+      # BASE_URL is optional on Render: the service's https address is used automatically.
+      # Set it if you add a custom domain.
+      - key: OIDC_ISSUER
+        value: https://oidc.integration.account.gov.uk/
+      - key: OIDC_CLIENT_ID
+        value: Gvm_BfObaUztxJi4DaPnjYtm1Fg
+      - key: OIDC_SCOPES
+        value: openid email phone
+      - key: OIDC_ID_TOKEN_ALG
+        value: ES256
+      - key: IV_ISSUER
+        value: https://identity.integration.account.gov.uk/
+      - key: IV_DID_URI
+        value: did:web:identity.integration.account.gov.uk
+      - key: ALLOW_INSECURE_HTTP
+        value: "false"
+      - key: SESSION_SECRET
+        generateValue: true
+      # The PEM private key whose public half is registered on the client in the admin tool
+      - key: OIDC_PRIVATE_KEY
+        sync: false
+      # Password for the whole prototype (the app refuses to start publicly without one)
+      - key: PROTOTYPE_USERNAME
+        sync: false
+      - key: PROTOTYPE_PASSWORD
+        sync: false

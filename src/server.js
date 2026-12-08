@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual, createHash } from "node:crypto";
 import express from "express";
 import session from "express-session";
+import createMemoryStore from "memorystore";
 import { config, onLambda, paths } from "./config.js";
 import { buildAuthorizeUrl, buildLogoutUrl, CLAIMS, getOidcConfig, handleCallback } from "./onelogin.js";
 import { verifyCoreIdentity } from "./identity.js";
@@ -9,39 +10,58 @@ import { log, metric, requestLogger } from "./log.js";
 import { issueHandoffCode, linkUser, saveProfile } from "./users.js";
 import { internalApi } from "./internal-api.js";
 
-const SESSION_MAX_AGE_MS = 60 * 60 * 1000; // Docs: One Login's own session lasts 1 hour; keep ours no longer.
-
+const SESSION_MS = 60 * 60 * 1000; // Docs: One Login's own session lasts 1 hour; keep ours no longer.
+const MemoryStore = createMemoryStore(session);
 const app = express();
 app.disable("x-powered-by");
-// On AWS we sit behind API Gateway, which sets X-Forwarded-Proto. Without this,
-// Express thinks the request is plain HTTP and silently drops the `secure` cookie.
-app.set("trust proxy", true);
+// Hosts (Render, API Gateway) terminate TLS in front of the app; trust that one proxy so secure cookies work.
+if (config.isHttps) app.set("trust proxy", 1);
 app.use(requestLogger);
-app.use((req, res, next) => {
+
+// Health check for the host, readiness probe and scheduled monitor. Before any auth, no session.
+app.get("/healthz", (_req, res) => res.set("cache-control", "no-store").json({ status: "ok", env: config.envName }));
+
+app.use((_req, res, next) => {
   res.set({
-    "x-content-type-options": "nosniff",
-    "x-frame-options": "DENY",
-    "referrer-policy": "no-referrer",
-    "content-security-policy": "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
   });
-  if (!config.allowInsecureHttp) res.set("strict-transport-security", "max-age=31536000; includeSubDomains");
+  if (config.isHttps) res.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   next();
 });
 
-// Health check for the readiness probe and the scheduled monitor. No dependencies, no session.
-app.get("/healthz", (req, res) => res.set("cache-control", "no-store").json({ status: "ok", env: config.envName }));
-
-// Server-to-server API for the front end (IAM-authorised on AWS). No browser session involved.
+// Server-to-server API for the front end (IAM-authorised on AWS). It sits before the prototype
+// password because SigV4 already uses the Authorization header. No browser session involved.
 app.use("/internal", internalApi);
+
+// Password on the whole prototype (HTTP basic auth), so a hosted demo isn't open to the internet.
+const digest = (s) => createHash("sha256").update(String(s)).digest();
+if (config.basicAuth) {
+  app.use((req, res, next) => {
+    const [scheme, encoded] = (req.headers.authorization ?? "").split(" ");
+    const [user, ...rest] = Buffer.from(encoded ?? "", "base64").toString().split(":");
+    const ok =
+      scheme === "Basic" &&
+      timingSafeEqual(digest(user), digest(config.basicAuth.user)) &&
+      timingSafeEqual(digest(rest.join(":")), digest(config.basicAuth.pass));
+    if (ok) return next();
+    res.set("WWW-Authenticate", 'Basic realm="Assent prototype", charset="UTF-8"').status(401).send("Password required");
+  });
+}
 
 app.use(
   session({
     name: "experiment.sid",
     secret: config.sessionSecret,
-    store: new KvSessionStore(kv, SESSION_MAX_AGE_MS / 1000),
+    // DynamoDB on AWS (sessions survive cold starts and are shared between Lambda instances).
+    // Otherwise a single-instance in-memory store, pruned as sessions expire; a restart signs everyone out.
+    store: process.env.TABLE_NAME ? new KvSessionStore(kv, SESSION_MS / 1000) : new MemoryStore({ checkPeriod: SESSION_MS }),
     resave: false,
     saveUninitialized: false,
-    cookie: { httpOnly: true, sameSite: "lax", secure: !config.allowInsecureHttp, maxAge: SESSION_MAX_AGE_MS },
+    cookie: { httpOnly: true, sameSite: "lax", secure: config.isHttps, maxAge: SESSION_MS },
   })
 );
 
@@ -241,6 +261,6 @@ try {
   if (!onLambda) throw err;
   log("error", "OIDC discovery failed at startup; will retry on demand", { error: err.message });
 }
-app.listen(config.port, () => {
+app.listen(config.port, "0.0.0.0", () => {
   log("info", "started", { baseUrl: config.baseUrl, issuer: config.issuer, clientId: config.clientId, store: kv.kind });
 });

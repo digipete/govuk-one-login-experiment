@@ -38,6 +38,7 @@ Rules:
 
 - `return_to` must **exactly** match a registered URL: origin plus path, with no query string or fragment. Anything else is refused with a 400 page, so this service can't be used as an open redirect.
 - `state` is yours: up to 512 printable ASCII characters, echoed back unchanged. Generate it randomly per attempt, bind it to the browser (your session cookie), and **reject the callback if it doesn't match**. That is your CSRF protection.
+- The deployed prototype sits behind HTTP basic auth (the browser shows a password prompt once per session; user `prototype`, password in Secrets Manager). `/internal/*` is exempt, so your server's SigV4 calls are unaffected. When the front end is ready for real users, set `require_prototype_password = false` for that environment.
 - The possible `error` values are One Login's (`access_denied`, `login_required`, …) or `server_error`, which means our checks failed and an alarm counter went up.
 
 ## Server-to-server API (your server calls these, never the browser)

@@ -33,3 +33,8 @@ output "alarms_url" {
 output "logs_insights_url" {
   value = "https://${local.region}.console.aws.amazon.com/cloudwatch/home?region=${local.region}#logsV2:logs-insights"
 }
+output "prototype_username" { value = var.require_prototype_password ? var.prototype_username : null }
+output "prototype_password_secret_arn" {
+  description = "Secrets Manager secret holding the prototype's basic-auth password"
+  value       = aws_secretsmanager_secret.prototype_password.arn
+}

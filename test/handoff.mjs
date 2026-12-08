@@ -47,7 +47,12 @@ async function internal(method, path, body) {
 }
 
 const browser = await chromium.launch();
-const page = await browser.newPage();
+// The prototype may sit behind HTTP basic auth (always on AWS); the front end on :9090 never asks for it.
+const page = await browser.newPage(
+  process.env.PROTOTYPE_USERNAME
+    ? { httpCredentials: { username: process.env.PROTOTYPE_USERNAME, password: process.env.PROTOTYPE_PASSWORD } }
+    : {}
+);
 const frontEnd = createServer((req, res) => res.writeHead(200, { "content-type": "text/html" }).end("<p>front end</p>"));
 await new Promise((r) => frontEnd.listen(9090, "127.0.0.1", r));
 

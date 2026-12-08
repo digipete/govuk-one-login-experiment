@@ -69,12 +69,21 @@ jobs:
         run: |
           echo "app_url=$(jq -r .app_url.value dist/outputs-$ENV_NAME.json)" >> "$GITHUB_OUTPUT"
           echo "dashboard=$(jq -r .dashboard_url.value dist/outputs-$ENV_NAME.json)" >> "$GITHUB_OUTPUT"
+          user=$(jq -r '.prototype_username.value // empty' dist/outputs-$ENV_NAME.json)
+          if [ -n "$user" ]; then
+            pass=$(aws secretsmanager get-secret-value --query SecretString --output text \
+              --secret-id "$(jq -r .prototype_password_secret_arn.value dist/outputs-$ENV_NAME.json)")
+            echo "::add-mask::$pass"
+            echo "PROTOTYPE_USERNAME=$user" >> "$GITHUB_ENV"
+            echo "PROTOTYPE_PASSWORD=$pass" >> "$GITHUB_ENV"
+          fi
 
       - name: Smoke test
         run: |
           url="${{ steps.out.outputs.app_url }}"
           for i in $(seq 10); do curl -sf "$url/healthz" && break; sleep 3; done
-          code=$(curl -s -o /dev/null -w '%{http_code}' "$url/sign-in")
+          auth=(); [ -n "${PROTOTYPE_USERNAME:-}" ] && auth=(-u "$PROTOTYPE_USERNAME:$PROTOTYPE_PASSWORD")
+          code=$(curl -s -o /dev/null -w '%{http_code}' "${auth[@]}" "$url/sign-in")
           [ "$code" = "302" ] || { echo "/sign-in returned $code, expected 302"; exit 1; }
 
       - name: End-to-end tests against the deployed service (simulator environments)

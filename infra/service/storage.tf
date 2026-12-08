@@ -46,3 +46,20 @@ resource "aws_secretsmanager_secret_version" "session" {
   secret_id     = aws_secretsmanager_secret.session.id
   secret_string = random_password.session.result
 }
+
+# Password on the whole prototype (HTTP basic auth on browser routes; /healthz and the
+# IAM-protected /internal API are exempt). Read it with:
+#   aws secretsmanager get-secret-value --secret-id govuk-ol-<env>/prototype-password --query SecretString --output text
+resource "random_password" "prototype" {
+  length  = 24
+  special = false
+}
+resource "aws_secretsmanager_secret" "prototype_password" {
+  name                    = "${local.name}/prototype-password"
+  description             = "Password for the prototype's HTTP basic auth (user: ${var.prototype_username})"
+  recovery_window_in_days = 0
+}
+resource "aws_secretsmanager_secret_version" "prototype_password" {
+  secret_id     = aws_secretsmanager_secret.prototype_password.id
+  secret_string = random_password.prototype.result
+}

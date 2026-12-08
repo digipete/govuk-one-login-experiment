@@ -23,7 +23,7 @@ resource "aws_iam_role_policy" "app" {
       {
         Effect   = "Allow"
         Action   = "secretsmanager:GetSecretValue"
-        Resource = [aws_secretsmanager_secret.rp_private_key.arn, aws_secretsmanager_secret.session.arn]
+        Resource = [aws_secretsmanager_secret.rp_private_key.arn, aws_secretsmanager_secret.session.arn, aws_secretsmanager_secret.prototype_password.arn]
       }
     ]
   })
@@ -56,7 +56,7 @@ resource "aws_lambda_function" "app" {
   tracing_config { mode = "Active" }
 
   environment {
-    variables = {
+    variables = merge({
       # Lambda Web Adapter: run run.sh, wait for /healthz, forward requests to :8080
       AWS_LAMBDA_EXEC_WRAPPER                = "/opt/bootstrap"
       AWS_LWA_PORT                           = "8080"
@@ -77,9 +77,14 @@ resource "aws_lambda_function" "app" {
       TABLE_NAME                  = aws_dynamodb_table.app.name
       FRONTEND_RETURN_URLS        = join(",", var.frontend_return_urls)
       INTERNAL_AUTH               = "iam"
-    }
+      }, var.require_prototype_password ? {
+      PROTOTYPE_USERNAME            = var.prototype_username
+      PROTOTYPE_PASSWORD_SECRET_ARN = aws_secretsmanager_secret.prototype_password.arn
+      } : {
+      ALLOW_PUBLIC = "true" # deliberately public: no password on the prototype
+    })
   }
-  depends_on = [aws_iam_role_policy.app, aws_secretsmanager_secret_version.rp_private_key, aws_secretsmanager_secret_version.session]
+  depends_on = [aws_iam_role_policy.app, aws_secretsmanager_secret_version.rp_private_key, aws_secretsmanager_secret_version.session, aws_secretsmanager_secret_version.prototype_password]
 }
 
 # API Gateway calls the "live" alias. The pipeline can roll back instantly by pointing

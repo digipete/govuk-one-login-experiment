@@ -3,8 +3,21 @@
 //   healthz          the app process is up
 //   sign-in          discovery, secrets and DynamoDB all work (302 to One Login /authorize)
 //   issuer-discovery One Login (or the simulator) is reachable
-const { APP_URL, OIDC_ISSUER, ENV_NAME } = process.env;
+import { SecretsManagerClient, GetSecretValueCommand } from "@aws-sdk/client-secrets-manager"; // in the Lambda runtime
+
+const { APP_URL, OIDC_ISSUER, ENV_NAME, PROTOTYPE_USERNAME, PROTOTYPE_PASSWORD_SECRET_ARN } = process.env;
 const timeout = () => AbortSignal.timeout(8000);
+
+// The prototype sits behind HTTP basic auth; fetch the password once per container.
+let authHeader;
+async function basicAuth() {
+  if (!PROTOTYPE_PASSWORD_SECRET_ARN) return {};
+  if (!authHeader) {
+    const out = await new SecretsManagerClient({}).send(new GetSecretValueCommand({ SecretId: PROTOTYPE_PASSWORD_SECRET_ARN }));
+    authHeader = "Basic " + Buffer.from(`${PROTOTYPE_USERNAME}:${out.SecretString}`).toString("base64");
+  }
+  return { authorization: authHeader };
+}
 
 async function check(name, fn) {
   const started = Date.now();
@@ -23,7 +36,7 @@ export const handler = async () => {
       if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
     }),
     check("sign-in", async () => {
-      const r = await fetch(`${APP_URL}/sign-in`, { redirect: "manual", signal: timeout() });
+      const r = await fetch(`${APP_URL}/sign-in`, { redirect: "manual", headers: await basicAuth(), signal: timeout() });
       const location = r.headers.get("location") ?? "";
       if (r.status !== 302 || !location.includes("/authorize")) {
         throw new Error(`HTTP ${r.status}, location ${location.slice(0, 80) || "(none)"}`);

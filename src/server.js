@@ -33,7 +33,8 @@ app.use((_req, res, next) => {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
     "Cache-Control": "no-store",
-    // form-action also covers redirects after a form is sent: the reference form can lead straight to One Login.
+    // form-action also covers redirects after a form is sent. No form may lead to One Login: its
+    // authorize endpoint redirects on to other addresses, which this list can't name. Use links.
     "Content-Security-Policy": `default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self' ${new URL(config.issuer).origin}`,
   });
   if (config.isHttps) res.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");

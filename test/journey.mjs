@@ -135,6 +135,8 @@ try {
   });
   await step("invitation link: shows the reference, no need to type it", async () => {
     await page.goto(linkA);
+    // Must be a link, not a form: browsers block form submissions that redirect on to One Login's other addresses.
+    if ((await page.$eval("#accept-invite", (el) => el.tagName)) !== "A") throw new Error("Continue must be a link, not a form");
     if ((await page.textContent("#invite-reference")).trim() !== REF) throw new Error("Reference not on invitation page");
     if (!(await checksTable(REF)).includes("Invitation opened")) throw new Error("Opened not recorded");
   });

@@ -730,7 +730,7 @@ export function serviceRoutes({ startJourney }) {
            <h2>What happens next</h2>
            <p>You'll sign in or create a GOV.UK One Login, then prove your identity, usually with photo ID such as a passport or driving licence. Only you can do this: nobody else can prove your identity for you.</p>
            <p>If you've already proved your identity with us, you can use that instead.</p>
-           <form method="post" action="/invite/${esc(req.params.token)}"><button class="btn start" type="submit" id="accept-invite">Continue</button></form>
+           <a class="btn start" href="/invite/${esc(req.params.token)}/continue" id="accept-invite">Continue</a>
            <p class="small">If this invitation is not for you, do not continue.</p>`,
           req
         )
@@ -739,13 +739,15 @@ export function serviceRoutes({ startJourney }) {
       next(err);
     }
   });
-  r.post("/invite/:token", async (req, res, next) => {
+  // A link, not a form: this goes on to One Login, and browsers block a form submission whose
+  // redirects leave the site's allowed form targets (One Login moves between several addresses).
+  r.get("/invite/:token/continue", async (req, res, next) => {
     try {
       const found = await resolveLink(req.params.token);
-      if (!found) return res.redirect(303, `/invite/${encodeURIComponent(req.params.token)}`);
+      if (!found) return res.redirect(`/invite/${encodeURIComponent(req.params.token)}`);
       req.session.invite = { reference: found.reference, inviteId: found.inviteId };
       req.session.applicationRef = found.reference;
-      if (req.session.user) return req.session.save(() => res.redirect(303, "/invite/continue"));
+      if (req.session.user) return req.session.save(() => res.redirect("/invite/continue"));
       go("auth")(req, res, next); // sign in (and, in same-request mode, prove identity) first
     } catch (err) {
       next(err);

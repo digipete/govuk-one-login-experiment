@@ -146,6 +146,12 @@ async function startJourney(req, res, journey, { flow = "developer", inPersonRet
     state: pending.state, nonce: pending.nonce, vtr: pending.vtr, journey: pending.journey, codeVerifier: pending.codeVerifier,
     idTokenAlg: pending.idTokenAlg, params: pending.params, returnTo, clientState, flow, inPersonReturn,
   };
+  // What we asked One Login for (no personal data), so its answer can be matched in the logs.
+  log("info", "authorize request", {
+    requestId: req.requestId, flow, journey: pending.journey, scope: request.scope, vtr: request.vtr,
+    claims: request.claims ? Object.keys(request.claims.userinfo ?? {}).map((c) => c.split("/").pop()) : [],
+    pkce: Boolean(request.pkce), uiLocales: request.uiLocales ?? null,
+  });
   req.session.save((err) => (err ? res.status(500).end() : res.redirect(pending.url)));
 }
 
@@ -165,6 +171,12 @@ app.get(paths.callback, async (req, res, next) => {
     if (req.query.error) {
       // e.g. access_denied, login_required - show it (or pass it to the front end) rather than crash
       metric("OneLoginError", 1, { requestId: req.requestId, error: String(req.query.error) });
+      log("warn", "One Login returned an error", {
+        requestId: req.requestId,
+        error: String(req.query.error),
+        description: String(req.query.error_description ?? "").slice(0, 300),
+        requested: pending?.params ? { scope: pending.params.scope, vtr: pending.params.vtr, claims: pending.params.claims } : "no sign-in in progress",
+      });
       if (pending?.returnTo) {
         return res.redirect(withParams(pending.returnTo, { error: String(req.query.error), state: pending.clientState }));
       }

@@ -6,6 +6,7 @@ import express from "express";
 import { config } from "./config.js";
 import { log, metric, requestContext } from "./log.js";
 import { getProfile, redeemHandoffCode } from "./users.js";
+import { forCaseworker, getApplication, normaliseReference } from "./applications.js";
 
 function requireIamCaller(req, res, next) {
   if (config.internalAuth === "none") {
@@ -44,6 +45,19 @@ internalApi.get("/v1/users/:userId", async (req, res, next) => {
     log("info", "user lookup", { caller: req.caller, requestId: req.requestId, found: Boolean(user) });
     if (!user) return res.status(404).json({ error: "not_found" });
     res.set("cache-control", "no-store").json({ user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Everyone's identity checks for one application (for a back office or caseworker).
+internalApi.get("/v1/applications/:reference", async (req, res, next) => {
+  try {
+    const ref = normaliseReference(req.params.reference);
+    const app = ref ? await getApplication(ref) : undefined;
+    log("info", "application lookup", { caller: req.caller, requestId: req.requestId, found: Boolean(app) });
+    if (!app) return res.status(404).json({ error: "not_found" });
+    res.set("cache-control", "no-store").json({ application: forCaseworker(app) });
   } catch (err) {
     next(err);
   }

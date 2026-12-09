@@ -46,6 +46,7 @@ export function defaults() {
     uiLocales: "en",
     pkce: false,
     idTokenAlg: config.idTokenAlg in ALGS ? config.idTokenAlg : "ES256",
+    askReference: true,
   };
 }
 
@@ -62,6 +63,8 @@ export function normalise(input = {}) {
     uiLocales: pick(input.uiLocales, LOCALES, d.uiLocales),
     pkce: input.pkce === true || input.pkce === "on",
     idTokenAlg: pick(input.idTokenAlg, ALGS, d.idTokenAlg),
+    // Form posts send "on" or nothing; stored JSON sends a boolean.
+    askReference: input.askReference === undefined && !input._form ? d.askReference : input.askReference === true || input.askReference === "on",
   };
 }
 
@@ -107,5 +110,5 @@ export function authorizeRequest(settings, journey) {
 
 export function summary(settings) {
   const id = settings.identity === "off" ? "no identity" : `identity P2 (${settings.identity === "single" ? "same request" : "separate step"})`;
-  return `${settings.auth}, ${id}, scopes: openid${settings.scopes.map((s) => ` ${s}`).join("")}`;
+  return `${settings.auth}, ${id}${settings.identity !== "off" && settings.askReference ? ", application reference" : ""}, scopes: openid${settings.scopes.map((s) => ` ${s}`).join("")}`;
 }

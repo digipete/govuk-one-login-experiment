@@ -74,6 +74,34 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /applications/{reference}:
+    get:
+      operationId: getApplication
+      summary: Everyone's identity checks for one application reference
+      description: >
+        Each person on an application signs in with their own GOV.UK One Login, enters the
+        application reference and proves their identity. This returns one entry per person.
+      parameters:
+        - name: reference
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9-]{2,22}[A-Za-z0-9]$", examples: [ASN-4821-KQ] }
+      responses:
+        "200":
+          description: Found
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [application]
+                properties:
+                  application: { $ref: "#/components/schemas/Application" }
+        "404":
+          description: No identity checks recorded for this reference
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 components:
   securitySchemes:
     sigv4:
@@ -124,3 +152,32 @@ components:
           type: array
           items: { type: object }
         verifiedAt: { type: string, format: date-time }
+    Application:
+      type: object
+      required: [reference, parties]
+      properties:
+        reference: { type: string, examples: [ASN-4821-KQ] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        parties:
+          type: array
+          items: { $ref: "#/components/schemas/Party" }
+    Party:
+      type: object
+      required: [userId, status]
+      properties:
+        userId: { type: string, format: uuid, description: Internal user ID (never One Login's sub) }
+        status:
+          type: string
+          enum: [started, identity_confirmed, identity_not_confirmed, not_finished, details_missing]
+        statusText: { type: string, examples: [Identity confirmed] }
+        name: { type: [string, "null"], description: Name from the verified core identity }
+        birthDate: { type: [string, "null"], format: date }
+        levelOfConfidence: { type: [string, "null"], examples: [P2] }
+        verifiedAt: { type: [string, "null"], format: date-time }
+        returnCodes:
+          type: [array, "null"]
+          description: One Login return codes when identity was not confirmed
+          items: { type: object, properties: { code: { type: string } } }
+        linkedAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }

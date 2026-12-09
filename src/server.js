@@ -8,7 +8,8 @@ import { authorizeRequest, claimUri, readSettings } from "./settings.js";
 import { verifyCoreIdentity } from "./identity.js";
 import { kv, KvSessionStore } from "./store.js";
 import { log, metric, requestLogger } from "./log.js";
-import { issueHandoffCode, linkUser, saveProfile } from "./users.js";
+import { addApplicationToProfile, issueHandoffCode, linkUser, saveProfile } from "./users.js";
+import { confirmedParty, recordParty } from "./applications.js";
 import { internalApi } from "./internal-api.js";
 import { errorPage, problemPage, serviceDestination, serviceRoutes, sessionExpiredPage, signedOutPage } from "./service.js";
 
@@ -29,7 +30,8 @@ app.use((_req, res, next) => {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
     "Cache-Control": "no-store",
-    "Content-Security-Policy": "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'",
+    // form-action also covers redirects after a form is sent: the reference form can lead straight to One Login.
+    "Content-Security-Policy": `default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self' ${new URL(config.issuer).origin}`,
   });
   if (config.isHttps) res.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   next();
@@ -136,7 +138,7 @@ app.get("/developer", (req, res) => {
 });
 
 // flow: "developer" (this page), "service" (the user-facing pages) or a separate front end (return_to).
-async function startJourney(req, res, journey, { flow = "developer", inPersonReturn = false } = {}) {
+async function startJourney(req, res, journey, { flow = "developer", inPersonReturn = false, applicationRef } = {}) {
   const returnTo = checkReturnTo(req.query.return_to);
   const clientState = checkClientState(req.query.state);
   // The user-facing service asks for what Journey settings say; the rest use the fixed request.
@@ -145,6 +147,8 @@ async function startJourney(req, res, journey, { flow = "developer", inPersonRet
   req.session.pending = {
     state: pending.state, nonce: pending.nonce, vtr: pending.vtr, journey: pending.journey, codeVerifier: pending.codeVerifier,
     idTokenAlg: pending.idTokenAlg, params: pending.params, returnTo, clientState, flow, inPersonReturn,
+    // The application this identity check is for (user-facing service only).
+    applicationRef: flow === "service" ? (applicationRef ?? req.session.applicationRef) : undefined,
   };
   // What we asked One Login for (no personal data), so its answer can be matched in the logs.
   log("info", "authorize request", {
@@ -179,6 +183,9 @@ app.get(paths.callback, async (req, res, next) => {
       });
       if (pending?.returnTo) {
         return res.redirect(withParams(pending.returnTo, { error: String(req.query.error), state: pending.clientState }));
+      }
+      if (pending?.flow === "service" && pending.journey === "identity" && pending.applicationRef && req.session.user) {
+        await recordParty(pending.applicationRef, req.session.user.userId, { status: "not_finished" });
       }
       if (pending?.flow === "service") {
         return res.status(400).send(problemPage(req, String(req.query.error), req.query.error_description, pending.params));
@@ -222,6 +229,19 @@ app.get(paths.callback, async (req, res, next) => {
     metric("SignInCompleted", 1, { requestId: req.requestId, journey: pending.journey });
     const profile = await saveProfile(linked.userId, { idClaims, userinfo, identity });
 
+    // Group the identity check under its application reference, if there is one.
+    const applicationRef = pending.applicationRef;
+    if (applicationRef && pending.journey === "identity") {
+      const party = identity
+        ? confirmedParty(identity)
+        : returnCodes
+          ? { status: "identity_not_confirmed", returnCodes }
+          : { status: "details_missing" };
+      await recordParty(applicationRef, linked.userId, party);
+      await addApplicationToProfile(linked.userId, applicationRef);
+      log("info", "application identity outcome", { requestId: req.requestId, applicationRef, status: party.status });
+    }
+
     const user = {
       ...linked, idClaims, userinfo, idToken: tokens.id_token, returnCodes, identityMissing,
       lastRequest: pending.params, lastJourney: pending.journey,
@@ -242,6 +262,8 @@ app.get(paths.callback, async (req, res, next) => {
     req.session.regenerate((err) => {
       if (err) return next(err);
       req.session.user = user;
+      if (applicationRef) req.session.applicationRef = applicationRef;
+      if (pending.inPersonReturn) req.session.user.inPersonReturn = true;
       req.session.save((saveErr) => (saveErr ? next(saveErr) : res.redirect(destination)));
     });
   } catch (err) {

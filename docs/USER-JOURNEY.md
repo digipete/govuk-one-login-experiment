@@ -24,6 +24,7 @@ flowchart TD
 |---|---|---|
 | `/` | Start page: what the service is for, what you need, **Start now** | Always |
 | `/account` | "You've signed in" or "Welcome, *name*", with a prompt to prove identity if not done yet | After sign-in |
+| `/application-reference` | "What is your application reference?", then *use your confirmed identity* if already proven | Before proving identity |
 | `/prove-your-identity` | What you'll need and the three ways to do it (ID Check app, online, Post Office) | Before going to One Login |
 | `/check-details` | Name, date of birth and address from One Login, with **Confirm and continue** | Identity proven |
 | `/confirmation` | Green panel "You've proved your identity" with a reference number | Details confirmed |
@@ -37,6 +38,28 @@ flowchart TD
 | `/signed-out` | "You have signed out" of Assent and GOV.UK One Login | After **Sign out** |
 
 A returning user is recognised: their proven identity is kept against our own user ID (never One Login's `sub`), so the next sign-in goes straight to "Welcome, *name*".
+
+## Applications: grouping identity checks by reference
+
+Several people can be on one application. Before proving their identity, each person enters the **application reference**, for example `ASN-4821-KQ`, and their identity check is recorded against it.
+
+```mermaid
+flowchart LR
+    A["Person A signs in"] --> RA["Enters ASN-4821-KQ"] --> PA["Proves identity"] --> APP[("Application ASN-4821-KQ<br>A: confirmed<br>B: confirmed")]
+    B["Person B signs in"] --> RB["Enters ASN-4821-KQ"] --> PB["Proves identity"] --> APP
+    APP --> BO["Back office:<br>GET /internal/v1/applications/ASN-4821-KQ"]
+```
+
+- **Where it's asked:** after signing in, **Prove your identity** goes to *What is your application reference?* first. In Journey settings' "same request" mode, it's asked before going to One Login.
+- **From a link:** `/start?reference=ASN-4821-KQ` fills it in, so an invitation email can carry it.
+- **Each person's status** on the application is one of: *Started*, *Identity confirmed* (with the verified name and date of birth), *Identity not confirmed* (with return codes), *Did not finish*, or *Identity details not received*. A confirmed identity isn't downgraded by a later abandoned attempt.
+- **Already proved?** Someone with a confirmed identity who enters a new reference can **use their confirmed identity** for it, or prove it again.
+- **What people see:** the confirmation page shows "*N of M people have confirmed their identity*" for the application, and *Your account* lists their applications. Other people's names are never shown to users.
+- **Back office:** `GET /internal/v1/applications/{reference}` (AWS-signed, see [openapi.yaml](openapi.yaml)) returns every person's outcome.
+- **Post Office checks:** the result is added to the application the person started it for, even days later.
+- **Switch it off:** Journey settings → *Application reference*.
+
+**Prototype limits.** Any well-formed reference (4 to 24 letters, numbers and hyphens) is accepted, and the application is created on first use. A real service would check that the reference exists and that the person is expected on it, for example by sending each party their own invitation link.
 
 ## Journey settings: play with the assent configuration
 

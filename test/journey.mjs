@@ -18,6 +18,13 @@ const simConfig = async (body) => {
   });
   if (!res.ok) throw new Error(`simulator /config returned ${res.status}`);
 };
+// One application reference shared by two people in this run.
+const REF = `T-${randomUUID().slice(0, 8)}`.toUpperCase();
+const enterReference = async (value) => {
+  await page.waitForSelector("#reference", { timeout: 10000 });
+  await page.fill("#reference", value);
+  await page.click("#save-reference");
+};
 const original = await (await fetch(`${SIMULATOR}/config`)).json();
 
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
@@ -50,9 +57,16 @@ try {
     await page.click("#start");
     await page.waitForSelector("#prove-identity", { timeout: 10000 });
   });
-  await step("explains how to prove your identity", async () => {
+  await step("asks for the application reference, and checks its format", async () => {
     await page.click("#prove-identity");
+    await expectH1("What is your application reference?");
+    await enterReference("no!");
+    await page.waitForSelector("#reference-error");
+    await enterReference(REF.toLowerCase());
+  });
+  await step("explains how to prove your identity, for that application", async () => {
     await expectH1("Prove your identity");
+    if ((await page.textContent("#reference-shown")).trim() !== REF) throw new Error("Reference not carried through");
   });
   await step("identity proven, details shown for checking", async () => {
     await page.click("#continue-to-one-login");
@@ -62,8 +76,11 @@ try {
     console.log(`     name shown: ${name}, born ${(await page.textContent("#birth-date")).trim()}`);
   });
   await step("confirmation", async () => {
+    if ((await page.textContent("#application-ref")).trim() !== REF) throw new Error("Reference missing on check details");
     await page.click("#confirm-details");
     await page.waitForSelector("#confirmation");
+    const progress = await page.textContent("#application-progress");
+    if (!progress.includes("1 of 1")) throw new Error(`Unexpected progress: ${progress}`);
   });
   await step("account remembers the proven identity", async () => {
     await page.goto(`${BASE}/account`);
@@ -120,6 +137,7 @@ try {
   await step("start goes straight through sign in and identity to check details", async () => {
     await page.goto(BASE);
     await page.click("#start");
+    await enterReference(`${REF}-S`); // asked before going to One Login, as sign-in and identity are one trip
     await page.waitForSelector("#full-name", { timeout: 10000 });
     const panel = await page.textContent("#tester-panel");
     if (!panel.includes("code_challenge_method")) throw new Error("PKCE not shown as sent");
@@ -151,6 +169,47 @@ try {
     await page.goto(`${BASE}/settings`);
     await page.click("#reset-settings");
     if (!(await page.isChecked("#identity-0"))) throw new Error("Reset did not restore defaults");
+  });
+  await ctx.close();
+
+  // A second person on the same application, joining from an invitation link.
+  await simConfig({ responseConfiguration: { sub: `urn:fdc:gov.uk:2022:${randomUUID()}` } });
+  ctx = await browser.newContext(creds);
+  page = await ctx.newPage();
+  await step("second person joins the application from a link with the reference", async () => {
+    await page.goto(`${BASE}/start?reference=${REF}`);
+    await page.waitForSelector("#prove-identity", { timeout: 10000 });
+    await page.click("#prove-identity");
+    await page.waitForSelector("#reference");
+    if ((await page.inputValue("#reference")) !== REF) throw new Error("Reference from link not pre-filled");
+    await page.click("#save-reference");
+    await page.click("#continue-to-one-login");
+    await page.click("#confirm-details");
+    const progress = await page.textContent("#application-progress");
+    if (!progress.includes("of 2")) throw new Error(`Expected 2 people on the application: ${progress}`);
+  });
+  await step("back office sees both people's identity checks on the application", async () => {
+    const res = await fetch(`${BASE}/internal/v1/applications/${REF}`, {
+      headers: creds.httpCredentials
+        ? { authorization: `Basic ${Buffer.from(`${creds.httpCredentials.username}:${creds.httpCredentials.password}`).toString("base64")}` }
+        : {},
+    });
+    const { application } = await res.json();
+    const statuses = application.parties.map((p) => p.status);
+    console.log(`     ${REF}: ${application.parties.map((p) => `${p.name ?? "?"} (${p.statusText})`).join(", ")}`);
+    if (application.parties.length !== 2 || statuses.some((x) => x !== "identity_confirmed")) {
+      throw new Error(`Unexpected parties: ${JSON.stringify(statuses)}`);
+    }
+  });
+  await step("someone already proven reuses their identity for another application", async () => {
+    await page.goto(`${BASE}/account`);
+    await page.click("#add-application");
+    await enterReference(`${REF}-2`);
+    await page.click("#reuse-identity");
+    await page.waitForSelector("#confirmation-ref");
+    await page.goto(`${BASE}/account`);
+    const apps = await page.textContent("#applications");
+    if (!apps.includes(`${REF}-2`) || !apps.includes(REF)) throw new Error("Applications list incomplete");
   });
   await ctx.close();
 

@@ -26,6 +26,9 @@ export async function saveProfile(userId, { idClaims, userinfo, identity }) {
     // An auth-only sign-in must not wipe an identity proven earlier.
     identity: identity ? { ...identity, verifiedAt: new Date().toISOString() } : (previous.identity ?? null),
     firstSeen: previous.firstSeen ?? new Date().toISOString(),
+    // Application references this person has linked to (see applications.js).
+    applications: previous.applications ?? [],
+    lastApplicationRef: previous.lastApplicationRef ?? null,
     lastSignInAt: new Date().toISOString(),
   };
   await kv.put(`user#${userId}`, profile);
@@ -44,4 +47,15 @@ export async function redeemHandoffCode(code) {
   if (typeof code !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(code)) return undefined;
   const entry = await kv.take(`code#${code}`);
   return entry ? getProfile(entry.userId) : undefined;
+}
+
+// Remember which applications a person is on, and the one they most recently started
+// proving their identity for (used when they come back from a Post Office check days later).
+export function addApplicationToProfile(userId, ref) {
+  return kv.update(`user#${userId}`, (profile) => {
+    const p = profile ?? { userId };
+    p.applications = [...new Set([...(p.applications ?? []), ref])];
+    p.lastApplicationRef = ref;
+    return p;
+  });
 }

@@ -37,12 +37,20 @@ function memoryKv() {
     async del(key) {
       m.delete(key);
     },
+    // Read-modify-write. Single process, so no other writer can interleave.
+    async update(key, mutate) {
+      const next = mutate(read(key));
+      await this.put(key, next);
+      return next;
+    },
   };
 }
 
 async function dynamoKv(tableName) {
   const { DynamoDBClient } = await import("@aws-sdk/client-dynamodb");
   const { DynamoDBDocumentClient, GetCommand, PutCommand, DeleteCommand } = await import("@aws-sdk/lib-dynamodb");
+  const raw = async (key) =>
+    (await doc.send(new GetCommand({ TableName: tableName, Key: { pk: key }, ConsistentRead: true }))).Item;
   const doc = DynamoDBDocumentClient.from(
     new DynamoDBClient(process.env.DYNAMODB_ENDPOINT ? { endpoint: process.env.DYNAMODB_ENDPOINT } : {})
   );
@@ -86,6 +94,29 @@ async function dynamoKv(tableName) {
     },
     async del(key) {
       await doc.send(new DeleteCommand({ TableName: tableName, Key: { pk: key } }));
+    },
+    // Read-modify-write with optimistic locking ("ver"), so two people updating the same
+    // record at once (e.g. two parties on one application) cannot overwrite each other.
+    async update(key, mutate) {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const current = await raw(key);
+        const ver = current?.ver ?? 0;
+        const next = mutate(decode(current));
+        try {
+          await doc.send(
+            new PutCommand({
+              TableName: tableName,
+              Item: { ...item(key, next), ver: ver + 1 },
+              ConditionExpression: current ? "ver = :v OR attribute_not_exists(ver)" : "attribute_not_exists(pk)",
+              ...(current ? { ExpressionAttributeValues: { ":v": ver } } : {}),
+            })
+          );
+          return next;
+        } catch (err) {
+          if (err.name !== "ConditionalCheckFailedException") throw err;
+        }
+      }
+      throw new Error(`Too many concurrent updates to ${key}`);
     },
   };
 }

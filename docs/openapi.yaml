@@ -102,6 +102,35 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /identity-checks/{checkId}:
+    get:
+      operationId: getIdentityCheck
+      summary: One identity check and the applications that rely on it
+      description: >
+        An identity check belongs to a person, not to an application. One confirmed check can be
+        used for several applications, or for none (usedFor is then empty). Each application's
+        party entry gives the identityCheckId it relies on.
+      parameters:
+        - name: checkId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Found
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [identityCheck]
+                properties:
+                  identityCheck: { $ref: "#/components/schemas/IdentityCheck" }
+        "404":
+          description: No such identity check
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 components:
   securitySchemes:
     sigv4:
@@ -162,6 +191,24 @@ components:
         parties:
           type: array
           items: { $ref: "#/components/schemas/Party" }
+    IdentityCheck:
+      type: object
+      required: [checkId, userId, outcome, verifiedAt, usedFor]
+      properties:
+        checkId: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        outcome: { type: string, enum: [confirmed, not_confirmed, details_missing] }
+        name: { type: [string, "null"] }
+        birthDate: { type: [string, "null"], format: date }
+        levelOfConfidence: { type: [string, "null"], examples: [P2] }
+        verifiedAt: { type: string, format: date-time }
+        returnCodes:
+          type: [array, "null"]
+          items: { type: object, properties: { code: { type: string } } }
+        usedFor:
+          type: array
+          description: Application references that rely on this check (empty if none)
+          items: { type: string }
     Party:
       type: object
       required: [userId, status]
@@ -175,6 +222,10 @@ components:
         birthDate: { type: [string, "null"], format: date }
         levelOfConfidence: { type: [string, "null"], examples: [P2] }
         verifiedAt: { type: [string, "null"], format: date-time }
+        identityCheckId:
+          type: [string, "null"]
+          format: uuid
+          description: The person's identity check this application relies on (may also be used by other applications)
         returnCodes:
           type: [array, "null"]
           description: One Login return codes when identity was not confirmed

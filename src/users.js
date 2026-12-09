@@ -14,7 +14,8 @@ export async function linkUser(sub) {
 }
 
 // Keep only what a front end needs. Never store or return One Login tokens.
-export async function saveProfile(userId, { idClaims, userinfo, identity }) {
+// `identityCheck` is the stored check (identities.js) when this sign-in confirmed an identity.
+export async function saveProfile(userId, { idClaims, userinfo, identity, identityCheck }) {
   const previous = (await kv.get(`user#${userId}`)) ?? {};
   const profile = {
     userId,
@@ -24,7 +25,11 @@ export async function saveProfile(userId, { idClaims, userinfo, identity }) {
     phoneNumberVerified: userinfo.phone_number_verified ?? null,
     authLevel: idClaims.vot,
     // An auth-only sign-in must not wipe an identity proven earlier.
-    identity: identity ? { ...identity, verifiedAt: new Date().toISOString() } : (previous.identity ?? null),
+    identity: identity
+      ? { ...identity, checkId: identityCheck?.checkId ?? null, verifiedAt: identityCheck?.verifiedAt ?? new Date().toISOString() }
+      : (previous.identity ?? null),
+    // Every identity check this person has done, newest last (ids only; see identities.js).
+    identityChecks: [...(previous.identityChecks ?? []), ...(identityCheck ? [identityCheck.checkId] : [])],
     firstSeen: previous.firstSeen ?? new Date().toISOString(),
     // Application references this person has linked to (see applications.js).
     applications: previous.applications ?? [],
@@ -47,6 +52,23 @@ export async function redeemHandoffCode(code) {
   if (typeof code !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(code)) return undefined;
   const entry = await kv.take(`code#${code}`);
   return entry ? getProfile(entry.userId) : undefined;
+}
+
+// Set (or clear, with null) the application a new identity check is for. A Post Office
+// result days later goes to this application, and to none if the person had no reference.
+export function setPendingApplication(userId, ref) {
+  return kv.update(`user#${userId}`, (profile) => ({ ...(profile ?? { userId }), lastApplicationRef: ref ?? null }));
+}
+
+// Point the person's confirmed identity at its stored check (for identities proven before
+// checks were stored separately).
+export function setIdentityCheckId(userId, checkId) {
+  return kv.update(`user#${userId}`, (profile) => {
+    const p = profile ?? { userId };
+    if (p.identity) p.identity.checkId = checkId;
+    p.identityChecks = [...new Set([...(p.identityChecks ?? []), checkId])];
+    return p;
+  });
 }
 
 // Remember which applications a person is on, and the one they most recently started

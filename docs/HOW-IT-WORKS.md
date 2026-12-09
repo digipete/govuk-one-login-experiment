@@ -30,7 +30,7 @@ These are the web pages someone uses in their browser:
 
 - **Start page.** What the service is for, what you'll need, and a **Start now** button.
 - **Your account.** Shows you're signed in, and asks you to prove your identity if you haven't yet.
-- **Application reference.** Before proving their identity, people enter the reference of the application they're part of. When several people are on one application, each person's identity check is grouped under that reference, so the team can see who has confirmed their identity.
+- **Application reference.** Before proving their identity, people enter the reference of the application they're part of. When several people are on one application, each person's identity check is grouped under that reference, so the team can see who has confirmed their identity. A person's identity isn't tied to one application: they can prove it before they have a reference, and use the same proven identity for as many applications as they need, without doing it again.
 - **Prove your identity.** Explains what happens next (photo ID, the app, online or at a Post Office) before sending you to One Login.
 - **Check your details.** Shows your name, date of birth and address, as confirmed by One Login.
 - **Confirmation.** "You've proved your identity", with a reference number.

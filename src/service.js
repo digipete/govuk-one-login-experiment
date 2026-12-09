@@ -13,7 +13,8 @@
 import express from "express";
 import { config } from "./config.js";
 import { getApplication, normaliseReference, recordParty, STATUS, summarise, confirmedParty } from "./applications.js";
-import { addApplicationToProfile, getProfile } from "./users.js";
+import { addApplicationToProfile, getProfile, setIdentityCheckId, setPendingApplication } from "./users.js";
+import { getIdentityCheck, recordIdentityCheck } from "./identities.js";
 import {
   ALGS, AUTH_LEVELS, CLAIM_OPTIONS, IDENTITY_MODES, LOCALES, SCOPES,
   authorizeRequest, clearSettings, defaults, normalise, readSettings, summary, writeSettings,
@@ -347,6 +348,8 @@ function referencePage(req, { value = "", error } = {}) {
          style="font:inherit;font-size:19px;padding:6px 8px;border:2px solid ${error ? "#d4351c" : "#0b0c0c"};width:100%;max-width:14em;margin-bottom:30px;text-transform:uppercase">
        <div><button class="btn" type="submit" id="save-reference">Continue</button></div>
      </form>
+     <p><a href="/application-reference/none" id="no-reference">I do not have an application reference</a></p>
+     <p class="hint">You can still prove your identity. You can add it to an application later, and use it for more than one.</p>
      <p><a href="/account">Cancel</a></p>`,
     req
   );
@@ -385,11 +388,14 @@ export function serviceRoutes({ startJourney }) {
   // An invitation link can carry the reference: /start?reference=ASN-4821-KQ
   r.get("/start", (req, res, next) => {
     const fromLink = normaliseReference(req.query.reference);
-    if (fromLink) req.session.applicationRef = fromLink;
+    if (fromLink) {
+      req.session.applicationRef = fromLink;
+      delete req.session.noReference;
+    }
     if (req.session.user) return res.redirect(fromLink ? "/application-reference" : "/account");
     const settings = readSettings(req);
     // Identity in the same request as sign-in: ask for the reference before going to One Login.
-    if (settings.identity === "single" && settings.askReference && !req.session.applicationRef) {
+    if (settings.identity === "single" && settings.askReference && !req.session.applicationRef && !req.session.noReference) {
       return res.redirect("/application-reference");
     }
     go("auth")(req, res, next);
@@ -399,6 +405,9 @@ export function serviceRoutes({ startJourney }) {
     const u = req.session.user;
     const name = givenNameOf(u.identity);
     const settings = readSettings(req);
+    // One identity can be used for any number of applications, including none.
+    const check = u.identity?.checkId ? await getIdentityCheck(u.identity.checkId) : undefined;
+    const usedFor = check?.usedFor ?? [];
     const body = u.identityMissing && !u.identity
       ? `<div class="notice"><h2 class="title">Important</h2><div class="body"><p>We did not receive your identity details.</p>
            <p><a href="/identity-details-missing">Find out why</a></p></div></div>`
@@ -407,6 +416,9 @@ export function serviceRoutes({ startJourney }) {
       : u.identity
       ? `<div class="notice success"><h2 class="title">Identity confirmed</h2><div class="body">
            <p>You proved your identity on ${esc(new Date(u.identityAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }))}.</p>
+           <p id="identity-used-for">${usedFor.length
+             ? `You've used it for ${usedFor.length === 1 ? "application" : `${usedFor.length} applications`}: ${usedFor.map((r) => `<strong>${esc(r)}</strong>`).join(", ")}.`
+             : "It is not linked to an application yet. You can use it for as many applications as you need."}</p>
            <p><a href="/check-details">View your details</a></p></div></div>`
       : `<div class="notice"><h2 class="title">Important</h2><div class="body">
            <p><strong>You need to prove your identity before you can continue.</strong></p>
@@ -420,7 +432,7 @@ export function serviceRoutes({ startJourney }) {
          <h1>${name ? `Welcome, ${esc(name)}` : "You've signed in"}</h1>
          ${body}
          ${applications}
-         ${u.identity && settings.askReference ? `<p><a class="btn secondary" href="/application-reference" id="add-application">Add an application reference</a></p>` : ""}
+         ${u.identity && settings.askReference ? `<p><a class="btn secondary" href="/application-reference?new=1" id="add-application">Use my identity for an application</a></p>` : ""}
          <h2>Your GOV.UK One Login</h2>
          <table class="summary"><tbody>
            <tr><th scope="row">Email address</th><td id="email">${esc(u.userinfo?.email ?? "Not shared")}</td></tr>
@@ -464,6 +476,9 @@ export function serviceRoutes({ startJourney }) {
       if (applicationRef) {
         await recordParty(applicationRef, req.session.user.userId, { status: "started" });
         await addApplicationToProfile(req.session.user.userId, applicationRef);
+      } else {
+        // No application: the check belongs to the person only (and so does a later Post Office result).
+        await setPendingApplication(req.session.user.userId, null);
       }
       await startJourney(req, res, "identity", { flow: "service", applicationRef });
     } catch (err) {
@@ -526,6 +541,7 @@ export function serviceRoutes({ startJourney }) {
                 }</p>`
              : ""
          }
+         ${appRef ? "" : `<p id="no-application">Your identity is not linked to an application yet. When you have an application reference, add it from <a href="/account">your account</a>. You can use the same identity for more than one application.</p>`}
          <p>We've confirmed who you are. You will not need to do this again when you use ${esc(serviceName)}.</p>
          <p>The next time you sign in with GOV.UK One Login, we'll recognise you.</p>
          <h2>What happens next</h2>
@@ -602,7 +618,16 @@ export function serviceRoutes({ startJourney }) {
   });
 
   // Application reference: groups this person's identity check with everyone else's on the application.
-  r.get("/application-reference", (req, res) => res.send(referencePage(req, { value: req.session.applicationRef ?? "" })));
+  r.get("/application-reference", (req, res) => {
+    if (req.query.new) delete req.session.applicationRef;
+    res.send(referencePage(req, { value: req.session.applicationRef ?? "" }));
+  });
+  // No reference (yet): prove identity for the person only. It can be linked to applications later.
+  r.get("/application-reference/none", (req, res) => {
+    delete req.session.applicationRef;
+    req.session.noReference = true;
+    req.session.save(() => res.redirect(req.session.user ? (req.session.user.identity ? "/account" : "/prove-your-identity") : "/start"));
+  });
   r.post("/application-reference", async (req, res, next) => {
     try {
       const raw = String(req.body.reference ?? "");
@@ -614,6 +639,7 @@ export function serviceRoutes({ startJourney }) {
         );
       }
       req.session.applicationRef = ref;
+      delete req.session.noReference;
       const u = req.session.user;
       if (!u) return req.session.save(() => res.redirect(303, "/start"));
       await addApplicationToProfile(u.userId, ref);
@@ -646,7 +672,15 @@ export function serviceRoutes({ startJourney }) {
       const u = req.session.user;
       const ref = req.session.applicationRef;
       if (!ref || !u.identity) return res.redirect(303, "/account");
-      await recordParty(ref, u.userId, { ...confirmedParty(u.identity, u.identityAt), reused: true });
+      // Link the application to the person's existing identity check (one check, many applications).
+      let check = u.identity.checkId ? await getIdentityCheck(u.identity.checkId) : undefined;
+      if (!check) {
+        // Identity proven before checks were stored separately: record it once, keeping its date.
+        check = await recordIdentityCheck(u.userId, { identity: u.identity, verifiedAt: u.identityAt });
+        u.identity.checkId = check.checkId;
+        await setIdentityCheckId(u.userId, check.checkId);
+      }
+      await recordParty(ref, u.userId, { ...confirmedParty(check), reused: true });
       u.detailsConfirmedAt = new Date().toISOString();
       req.session.save(() => res.redirect(303, "/confirmation"));
     } catch (err) {

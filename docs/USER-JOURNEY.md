@@ -50,13 +50,25 @@ flowchart LR
     APP --> BO["Back office:<br>GET /internal/v1/applications/ASN-4821-KQ"]
 ```
 
+How people, identity checks and applications relate: a person can have one or more identity checks over time, and each confirmed check can be used by any number of applications, or by none.
+
+```mermaid
+flowchart LR
+    P["Person"] --> C1["Identity check<br>(confirmed)"]
+    C1 --> X["Application ASN-4821-KQ"]
+    C1 --> Y["Application ASN-7730-BD"]
+    Q["Another person"] --> C2["Identity check<br>(confirmed)"]
+    C2 -. "not linked yet" .-> N["No application"]
+```
+
 - **Where it's asked:** after signing in, **Prove your identity** goes to *What is your application reference?* first. In Journey settings' "same request" mode, it's asked before going to One Login.
 - **From a link:** `/start?reference=ASN-4821-KQ` fills it in, so an invitation email can carry it.
 - **Each person's status** on the application is one of: *Started*, *Identity confirmed* (with the verified name and date of birth), *Identity not confirmed* (with return codes), *Did not finish*, or *Identity details not received*. A confirmed identity isn't downgraded by a later abandoned attempt.
 - **Already proved?** Someone with a confirmed identity who enters a new reference can **use their confirmed identity** for it, or prove it again.
 - **What people see:** the confirmation page shows "*N of M people have confirmed their identity*" for the application, and *Your account* lists their applications. Other people's names are never shown to users.
-- **Back office:** `GET /internal/v1/applications/{reference}` (AWS-signed, see [openapi.yaml](openapi.yaml)) returns every person's outcome.
-- **Post Office checks:** the result is added to the application the person started it for, even days later.
+- **One identity, any number of applications (including none).** An identity check belongs to the *person*, not the application. Someone can choose *I do not have an application reference* and prove their identity anyway, then link it to applications later from *Your account* (**Use my identity for an application**), with no need to prove it again. The account page says which applications their identity is used for, or that it isn't linked to any yet. Each application records which check it relies on; proving again later creates a new check and doesn't silently change the one earlier applications relied on.
+- **Back office:** `GET /internal/v1/applications/{reference}` (AWS-signed, see [openapi.yaml](openapi.yaml)) returns every person's outcome, with the `identityCheckId` each relies on. `GET /internal/v1/identity-checks/{checkId}` returns one check and every application that uses it (`usedFor`, possibly empty).
+- **Post Office checks:** the result is added to the application the person started it for, even days later, or to no application if they started without one.
 - **Switch it off:** Journey settings → *Application reference*.
 
 **Prototype limits.** Any well-formed reference (4 to 24 letters, numbers and hyphens) is accepted, and the application is created on first use. A real service would check that the reference exists and that the person is expected on it, for example by sending each party their own invitation link.

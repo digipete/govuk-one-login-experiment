@@ -5,12 +5,17 @@
 // The result of each person's check is recorded against the application:
 //
 //   application#<REF> -> { reference, createdAt, updatedAt, parties: { <userId>: party } }
-//   party             -> { userId, status, linkedAt, updatedAt, name?, birthDate?, verifiedAt?, returnCodes? }
+//   party             -> { userId, status, linkedAt, updatedAt, identityCheckId?, name?, birthDate?, verifiedAt?, returnCodes? }
+//
+// An identity check (identities.js) belongs to the person, not the application: one check can
+// be used for several applications, or none. The party entry points at the check it relies on
+// (identityCheckId) and keeps a copy of the confirmed name and date of birth for the back office.
 //
 // userId is OUR identifier (see users.js), never One Login's `sub`.
 // Any well-formed reference is accepted and the application is created on first use. A real
 // service would check the reference exists, and that this person is expected on it.
 import { kv } from "./store.js";
+import { markUsedFor } from "./identities.js";
 
 export const STATUS = {
   started: "Started",
@@ -34,8 +39,9 @@ const key = (ref) => `application#${ref}`;
 export const getApplication = (ref) => kv.get(key(ref));
 
 // Add or update one person's entry on an application (creating the application if needed).
-export function recordParty(ref, userId, patch) {
+export async function recordParty(ref, userId, patch) {
   const now = new Date().toISOString();
+  if (patch.status === "identity_confirmed") await markUsedFor(patch.identityCheckId, ref);
   return kv.update(key(ref), (app) => {
     const current = app ?? { reference: ref, createdAt: now, parties: {} };
     const previous = current.parties[userId] ?? { userId, linkedAt: now };
@@ -47,19 +53,15 @@ export function recordParty(ref, userId, patch) {
   });
 }
 
-// The party entry for a confirmed identity (from the verified core identity credential).
-export function confirmedParty(identity, verifiedAt = new Date().toISOString()) {
-  const parts = identity?.vc?.credentialSubject?.name?.[0]?.nameParts ?? [];
-  const name = [
-    ...parts.filter((p) => p.type === "GivenName").map((p) => p.value),
-    ...parts.filter((p) => p.type === "FamilyName").map((p) => p.value),
-  ].join(" ");
+// The party entry for an application that relies on a confirmed identity check.
+export function confirmedParty(check) {
   return {
     status: "identity_confirmed",
-    name: name || null,
-    birthDate: identity?.vc?.credentialSubject?.birthDate?.[0]?.value ?? null,
-    levelOfConfidence: identity?.vot ?? null,
-    verifiedAt,
+    identityCheckId: check.checkId,
+    name: check.name ?? null,
+    birthDate: check.birthDate ?? null,
+    levelOfConfidence: check.levelOfConfidence ?? null,
+    verifiedAt: check.verifiedAt,
     returnCodes: null,
   };
 }
@@ -89,6 +91,7 @@ export function forCaseworker(app) {
       birthDate: p.birthDate ?? null,
       levelOfConfidence: p.levelOfConfidence ?? null,
       verifiedAt: p.verifiedAt ?? null,
+      identityCheckId: p.identityCheckId ?? null,
       returnCodes: p.returnCodes ?? null,
       linkedAt: p.linkedAt,
       updatedAt: p.updatedAt,

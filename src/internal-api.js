@@ -7,6 +7,7 @@ import { config } from "./config.js";
 import { log, metric, requestContext } from "./log.js";
 import { getProfile, redeemHandoffCode } from "./users.js";
 import { forCaseworker, getApplication, normaliseReference } from "./applications.js";
+import { forCaseworker as checkForCaseworker, getIdentityCheck } from "./identities.js";
 
 function requireIamCaller(req, res, next) {
   if (config.internalAuth === "none") {
@@ -58,6 +59,19 @@ internalApi.get("/v1/applications/:reference", async (req, res, next) => {
     log("info", "application lookup", { caller: req.caller, requestId: req.requestId, found: Boolean(app) });
     if (!app) return res.status(404).json({ error: "not_found" });
     res.set("cache-control", "no-store").json({ application: forCaseworker(app) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// One identity check and every application that relies on it (possibly none).
+internalApi.get("/v1/identity-checks/:checkId", async (req, res, next) => {
+  try {
+    const id = String(req.params.checkId);
+    const check = /^[0-9a-f-]{36}$/.test(id) ? await getIdentityCheck(id) : undefined;
+    log("info", "identity check lookup", { caller: req.caller, requestId: req.requestId, found: Boolean(check) });
+    if (!check) return res.status(404).json({ error: "not_found" });
+    res.set("cache-control", "no-store").json({ identityCheck: checkForCaseworker(check) });
   } catch (err) {
     next(err);
   }

@@ -10,6 +10,7 @@ import { kv, KvSessionStore } from "./store.js";
 import { log, metric, requestLogger } from "./log.js";
 import { addApplicationToProfile, issueHandoffCode, linkUser, saveProfile } from "./users.js";
 import { confirmedParty, recordParty } from "./applications.js";
+import { recordIdentityCheck } from "./identities.js";
 import { internalApi } from "./internal-api.js";
 import { errorPage, problemPage, serviceDestination, serviceRoutes, sessionExpiredPage, signedOutPage } from "./service.js";
 
@@ -227,26 +228,35 @@ app.get(paths.callback, async (req, res, next) => {
       }
     }
     metric("SignInCompleted", 1, { requestId: req.requestId, journey: pending.journey });
-    const profile = await saveProfile(linked.userId, { idClaims, userinfo, identity });
+    // Every identity journey is recorded as a check that belongs to the person. It may be for an
+    // application, or for none yet; the same confirmed check can be linked to other applications later.
+    const identityCheck =
+      pending.journey === "identity" ? await recordIdentityCheck(linked.userId, { identity, returnCodes }) : undefined;
+    const profile = await saveProfile(linked.userId, {
+      idClaims, userinfo, identity, identityCheck: identity ? identityCheck : undefined,
+    });
 
-    // Group the identity check under its application reference, if there is one.
+    // Link the check to the application it was for, if there is one.
     const applicationRef = pending.applicationRef;
     if (applicationRef && pending.journey === "identity") {
       const party = identity
-        ? confirmedParty(identity)
+        ? confirmedParty(identityCheck)
         : returnCodes
           ? { status: "identity_not_confirmed", returnCodes }
           : { status: "details_missing" };
       await recordParty(applicationRef, linked.userId, party);
       await addApplicationToProfile(linked.userId, applicationRef);
       log("info", "application identity outcome", { requestId: req.requestId, applicationRef, status: party.status });
+    } else if (identityCheck) {
+      log("info", "identity check not linked to an application", { requestId: req.requestId, outcome: identityCheck.outcome });
     }
 
     const user = {
       ...linked, idClaims, userinfo, idToken: tokens.id_token, returnCodes, identityMissing,
       lastRequest: pending.params, lastJourney: pending.journey,
       // The profile keeps an identity proven earlier, so a returning user is recognised.
-      identity: identity ?? profile.identity ?? undefined,
+      // The stored version carries the identity check's id and date.
+      identity: profile.identity ?? identity ?? undefined,
       identityAt: profile.identity?.verifiedAt,
     };
     const destination = pending.returnTo

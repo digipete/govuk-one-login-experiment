@@ -244,9 +244,14 @@ app.get(paths.callback, async (req, res, next) => {
         : returnCodes
           ? { status: "identity_not_confirmed", returnCodes }
           : { status: "details_missing" };
-      await recordParty(applicationRef, linked.userId, party);
+      const app = await recordParty(applicationRef, linked.userId, party);
       await addApplicationToProfile(linked.userId, applicationRef);
-      log("info", "application identity outcome", { requestId: req.requestId, applicationRef, status: party.status });
+      const kept = identityCheck && app.parties[linked.userId].identityCheckId !== identityCheck.checkId;
+      log("info", "application identity outcome", {
+        requestId: req.requestId, applicationRef, status: party.status,
+        // Already confirmed on this application: it stays on its original check.
+        ...(kept ? { keptEarlierCheck: true } : {}),
+      });
     } else if (identityCheck) {
       log("info", "identity check not linked to an application", { requestId: req.requestId, outcome: identityCheck.outcome });
     }

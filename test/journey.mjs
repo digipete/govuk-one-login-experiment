@@ -224,6 +224,25 @@ try {
     const { identityCheck } = await internal(`/identity-checks/${id}`);
     if (identityCheck.usedFor.length !== 2) throw new Error(`Expected 2 applications: ${identityCheck.usedFor}`);
   });
+  await step("an application already confirmed keeps its identity check", async () => {
+    const before = (await internal(`/applications/${REF}-2`)).application.parties[0];
+    await page.goto(`${BASE}/account`);
+    await page.click("#add-application");
+    await enterReference(`${REF}-2`);
+    await page.waitForSelector("#already-linked");
+    // Proving again (a new check) must not move the application to it.
+    await page.goto(`${BASE}/prove-your-identity`);
+    await page.click("#continue-to-one-login");
+    await page.click("#confirm-details");
+    const after = (await internal(`/applications/${REF}-2`)).application.parties[0];
+    if (after.identityCheckId !== before.identityCheckId) throw new Error("Application moved to the new check");
+    const { user } = await internal(`/users/${after.userId}`);
+    if (user.identity.checkId === before.identityCheckId) throw new Error("No new check recorded");
+    const { identityCheck } = await internal(`/identity-checks/${user.identity.checkId}`);
+    if (identityCheck.usedFor.length !== 0) throw new Error(`New check should not be used yet: ${identityCheck.usedFor}`);
+    const old = (await internal(`/identity-checks/${before.identityCheckId}`)).identityCheck;
+    if (old.usedFor.length !== 2) throw new Error("Earlier check lost its applications");
+  });
   await ctx.close();
 
   // Someone with no application reference yet: their identity is theirs, linked later (or never).

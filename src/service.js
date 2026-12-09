@@ -12,7 +12,7 @@
 //   -> sign in (Cl.Cm) -> /identity-check-result -> Continue -> Cl.Cm.P2 -> /check-details
 import express from "express";
 import { config } from "./config.js";
-import { getApplication, normaliseReference, recordParty, STATUS, summarise, confirmedParty } from "./applications.js";
+import { getApplication, isConfirmedOn, normaliseReference, recordParty, STATUS, summarise, confirmedParty } from "./applications.js";
 import { addApplicationToProfile, getProfile, setIdentityCheckId, setPendingApplication } from "./users.js";
 import { getIdentityCheck, recordIdentityCheck } from "./identities.js";
 import {
@@ -643,12 +643,30 @@ export function serviceRoutes({ startJourney }) {
       const u = req.session.user;
       if (!u) return req.session.save(() => res.redirect(303, "/start"));
       await addApplicationToProfile(u.userId, ref);
+      // Already confirmed on this application? It keeps the identity check it was linked to.
       // Already proved their identity? Offer to reuse it rather than doing it all again.
-      const next = u.identity ? "/application-reference/reuse" : "/prove-your-identity";
+      const next = isConfirmedOn(await getApplication(ref), u.userId)
+        ? "/application-reference/already-linked"
+        : u.identity ? "/application-reference/reuse" : "/prove-your-identity";
       req.session.save(() => res.redirect(303, next));
     } catch (err) {
       next(err);
     }
+  });
+  r.get("/application-reference/already-linked", signedIn, async (req, res) => {
+    const ref = req.session.applicationRef;
+    const mine = ref ? (await getApplication(ref))?.parties?.[req.session.user.userId] : undefined;
+    if (mine?.status !== "identity_confirmed") return res.redirect("/account");
+    res.send(
+      layout(
+        "Your identity is already confirmed for this application",
+        `<span class="caption">Application ${esc(ref)}</span>
+         <h1>Your identity is already confirmed for this application</h1>
+         <p id="already-linked">Application ${esc(ref)} uses the identity you proved on ${esc(new Date(mine.verifiedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }))}. You do not need to do anything else.</p>
+         <p><a class="btn" href="/account">Go to your account</a></p>`,
+        req
+      )
+    );
   });
   r.get("/application-reference/reuse", signedIn, (req, res) => {
     const u = req.session.user;

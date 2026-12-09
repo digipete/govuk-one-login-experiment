@@ -39,19 +39,30 @@ const key = (ref) => `application#${ref}`;
 export const getApplication = (ref) => kv.get(key(ref));
 
 // Add or update one person's entry on an application (creating the application if needed).
+//
+// Rule: once a person is confirmed on an application, the application stays on the identity
+// check it was linked to. A later check (confirmed or not) never replaces or downgrades it;
+// it belongs to the person and can be used for other applications instead.
 export async function recordParty(ref, userId, patch) {
   const now = new Date().toISOString();
-  if (patch.status === "identity_confirmed") await markUsedFor(patch.identityCheckId, ref);
-  return kv.update(key(ref), (app) => {
-    const current = app ?? { reference: ref, createdAt: now, parties: {} };
+  const app = await kv.update(key(ref), (stored) => {
+    const current = stored ?? { reference: ref, createdAt: now, parties: {} };
     const previous = current.parties[userId] ?? { userId, linkedAt: now };
-    // A confirmed identity is not downgraded by a later, abandoned attempt.
-    const keepConfirmed = previous.status === "identity_confirmed" && patch.status !== "identity_confirmed";
-    current.parties[userId] = keepConfirmed ? { ...previous, updatedAt: now } : { ...previous, ...patch, updatedAt: now };
+    const locked = previous.status === "identity_confirmed";
+    current.parties[userId] = locked ? { ...previous, updatedAt: now } : { ...previous, ...patch, updatedAt: now };
     current.updatedAt = now;
     return current;
   });
+  const party = app.parties[userId];
+  // Only record the link on the check if this application actually relies on it.
+  if (party.status === "identity_confirmed" && party.identityCheckId === patch.identityCheckId) {
+    await markUsedFor(party.identityCheckId, ref);
+  }
+  return app;
 }
+
+// The person is already confirmed on this application (so it keeps its identity check).
+export const isConfirmedOn = (app, userId) => app?.parties?.[userId]?.status === "identity_confirmed";
 
 // The party entry for an application that relies on a confirmed identity check.
 export function confirmedParty(check) {

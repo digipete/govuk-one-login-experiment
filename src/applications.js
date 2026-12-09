@@ -80,9 +80,11 @@ export function confirmedParty(check) {
 // Plain summary for pages: never shows other people's details.
 export function summarise(app, userId) {
   const parties = Object.values(app?.parties ?? {});
+  // Everyone invited counts, including people who haven't signed in yet.
+  const invited = Object.values(app?.invitations ?? {}).filter((i) => !i.userId || !app.parties?.[i.userId]).length;
   return {
     reference: app?.reference,
-    total: parties.length,
+    total: parties.length + invited,
     confirmed: parties.filter((p) => p.status === "identity_confirmed").length,
     mine: app?.parties?.[userId] ?? null,
   };

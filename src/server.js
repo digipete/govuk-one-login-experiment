@@ -11,6 +11,8 @@ import { log, metric, requestLogger } from "./log.js";
 import { addApplicationToProfile, issueHandoffCode, linkUser, saveProfile } from "./users.js";
 import { confirmedParty, recordParty } from "./applications.js";
 import { recordIdentityCheck } from "./identities.js";
+import { claim } from "./invitations.js";
+import { operationalRoutes } from "./operational.js";
 import { internalApi } from "./internal-api.js";
 import { errorPage, problemPage, serviceDestination, serviceRoutes, sessionExpiredPage, signedOutPage } from "./service.js";
 
@@ -150,6 +152,8 @@ async function startJourney(req, res, journey, { flow = "developer", inPersonRet
     idTokenAlg: pending.idTokenAlg, params: pending.params, returnTo, clientState, flow, inPersonReturn,
     // The application this identity check is for (user-facing service only).
     applicationRef: flow === "service" ? (applicationRef ?? req.session.applicationRef) : undefined,
+    // The invitation this sign-in came from, if any (user-facing service only).
+    invite: flow === "service" ? req.session.invite : undefined,
   };
   // What we asked One Login for (no personal data), so its answer can be matched in the logs.
   log("info", "authorize request", {
@@ -236,8 +240,16 @@ app.get(paths.callback, async (req, res, next) => {
       idClaims, userinfo, identity, identityCheck: identity ? identityCheck : undefined,
     });
 
+    // Signed in through an invitation: it now belongs to this One Login account. If another
+    // account already used it, nothing is linked and the person is told.
+    let inviteOk = Boolean(pending.invite);
+    if (pending.invite) {
+      inviteOk = (await claim(pending.invite.reference, pending.invite.inviteId, linked.userId, userinfo.email)).ok;
+      if (!inviteOk) log("warn", "invitation already used by another account", { requestId: req.requestId });
+    }
+
     // Link the check to the application it was for, if there is one.
-    const applicationRef = pending.applicationRef;
+    const applicationRef = pending.invite && !inviteOk ? undefined : pending.applicationRef;
     if (applicationRef && pending.journey === "identity") {
       const party = identity
         ? confirmedParty(identityCheck)
@@ -270,7 +282,11 @@ app.get(paths.callback, async (req, res, next) => {
           state: pending.clientState,
           ...(returnCodes ? { identity_error: "not_proven" } : {}),
         })
-      : pending.flow === "service"
+      : pending.invite && !inviteOk
+        ? "/invite/used"
+        : pending.invite && pending.journey !== "identity"
+        ? "/invite/continue"
+        : pending.flow === "service"
         ? serviceDestination({ journey: pending.journey, inPersonReturn: pending.inPersonReturn, returnCodes, identityMissing })
         : "/developer";
     // Rotate the session ID on sign-in to prevent session fixation.
@@ -278,6 +294,7 @@ app.get(paths.callback, async (req, res, next) => {
       if (err) return next(err);
       req.session.user = user;
       if (applicationRef) req.session.applicationRef = applicationRef;
+      if (inviteOk) req.session.invite = pending.invite;
       if (pending.inPersonReturn) req.session.user.inPersonReturn = true;
       req.session.save((saveErr) => (saveErr ? next(saveErr) : res.redirect(destination)));
     });
@@ -325,6 +342,7 @@ app.get(paths.signedOut, async (req, res, next) => {
 });
 
 // The user-facing service: start page, account, prove identity, check details, problems.
+app.use(operationalRoutes());
 app.use(serviceRoutes({ startJourney }));
 
 // eslint-disable-next-line no-unused-vars

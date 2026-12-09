@@ -191,6 +191,33 @@ components:
         parties:
           type: array
           items: { $ref: "#/components/schemas/Party" }
+        description: { type: [string, "null"], description: What the reference is for (entered by staff) }
+        invitations:
+          type: array
+          items: { $ref: "#/components/schemas/Invitation" }
+    Invitation:
+      type: object
+      description: One person invited by staff to prove their identity for the application. The personal link is never returned.
+      required: [inviteId, name, email, role, status, sentAt]
+      properties:
+        inviteId: { type: string, format: uuid }
+        name: { type: string }
+        email: { type: string, description: Address the invitation was sent to }
+        role: { type: string, enum: [executor, administrator, beneficiary, attorney, applicant, other] }
+        roleText: { type: string }
+        status:
+          type: string
+          enum: [sent, opened, signed_in, started, identity_confirmed, identity_not_confirmed, not_finished, details_missing]
+        statusText: { type: string }
+        sentAt: { type: string, format: date-time }
+        openedAt: { type: [string, "null"], format: date-time }
+        oneLoginEmail: { type: [string, "null"], description: Email address the person signed in to One Login with }
+        emailMismatch: { type: boolean, description: True if they signed in with a different email address from the invited one }
+        verifiedName: { type: [string, "null"] }
+        verifiedAt: { type: [string, "null"], format: date-time }
+        identityCheckId: { type: [string, "null"], format: uuid }
+        returnCodes: { type: [array, "null"], items: { type: object } }
+        userId: { type: [string, "null"], format: uuid }
     IdentityCheck:
       type: object
       required: [checkId, userId, outcome, verifiedAt, usedFor]

@@ -12,7 +12,8 @@
 //   -> sign in (Cl.Cm) -> /identity-check-result -> Continue -> Cl.Cm.P2 -> /check-details
 import express from "express";
 import { config } from "./config.js";
-import { getApplication, isConfirmedOn, normaliseReference, recordParty, STATUS, summarise, confirmedParty } from "./applications.js";
+import { getApplication, isConfirmedOn, recordParty, STATUS, summarise, confirmedParty } from "./applications.js";
+import { ROLES, claim, markOpened, resolveLink } from "./invitations.js";
 import { addApplicationToProfile, getProfile, setIdentityCheckId, setPendingApplication } from "./users.js";
 import { getIdentityCheck, recordIdentityCheck } from "./identities.js";
 import {
@@ -20,7 +21,7 @@ import {
   authorizeRequest, clearSettings, defaults, normalise, readSettings, summary, writeSettings,
 } from "./settings.js";
 
-const esc = (v) =>
+export const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 const serviceName = config.serviceName;
@@ -77,10 +78,41 @@ details .inner{border-left:5px solid #b1b4b6;padding:15px;margin-top:5px}
 code{font-family:monospace;font-size:16px;word-break:break-all}
 .footer{background:#f3f2f1;border-top:1px solid #b1b4b6;padding:25px 0;font-size:16px;color:#505a5f}
 .footer a{color:#0b0c0c}
+.ops main{max-width:none}.ops .header{border-bottom-color:#b58840}
+.ops-tag{background:#f3f2f1;color:#0b0c0c;font-size:16px;font-weight:700;padding:2px 8px}
+.table{border-collapse:collapse;width:100%;margin:0 0 30px;font-size:16px}
+.table caption{text-align:left;font-weight:700;font-size:24px;margin-bottom:15px}
+.table th,.table td{text-align:left;vertical-align:top;padding:10px 20px 10px 0;border-bottom:1px solid #b1b4b6}
+.status{display:inline-block;font-weight:700;padding:2px 8px;font-size:16px;background:#e8f1f8;color:#0c2d4a}
+.status.done{background:#cce2d8;color:#005a30}.status.bad{background:#f4cdc6;color:#2a0b06}.status.wait{background:#fff7bf;color:#594d00}
+.flag{display:block;color:#942514;font-weight:700;font-size:16px;margin-top:4px}
+.field{margin-bottom:30px}.field label{display:block;font-weight:700;margin-bottom:5px}
+.field input,.field select{font:inherit;font-size:19px;padding:6px 8px;border:2px solid #0b0c0c;width:100%;max-width:24em;background:#fff}
+.field.error{border-left:5px solid #d4351c;padding-left:15px}.field.error input,.field.error select{border-color:#d4351c}
+.field .msg{color:#d4351c;font-weight:700;margin:0 0 10px}
+.error-summary{border:5px solid #d4351c;padding:15px 20px;margin-bottom:30px}.error-summary h2{margin-top:0}.error-summary a{color:#d4351c;font-weight:700}
+.email{border:1px solid #b1b4b6;background:#fff;padding:20px;margin:0 0 30px;box-shadow:0 2px 0 #b1b4b6}
+.email .meta{font-size:16px;border-bottom:1px solid #b1b4b6;padding-bottom:10px;margin-bottom:20px}.email .meta p{margin:0 0 4px}
+@media(max-width:640px){.stack thead{display:none}.stack tr{display:block;border-bottom:1px solid #b1b4b6;padding:10px 0}.stack td{display:block;border:0;padding:3px 0}.stack td[data-l]::before{content:attr(data-l) ": ";font-weight:700}}
 `;
 
-export function layout(title, body, req, { settings } = {}) {
+export function layout(title, body, req, { settings, area } = {}) {
   const signedIn = Boolean(req.session?.user);
+  if (area === "operational") {
+    // Staff screens: no One Login sign-in bar or journey settings, wider for tables.
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)} - ${esc(serviceName)} operational</title><style>${CSS}</style></head><body class="ops">
+<a class="skip" href="#main">Skip to main content</a>
+<header class="header"><div class="wrap"><a class="service-name" href="/operational">${esc(serviceName)} <span class="ops-tag">Operational</span></a></div></header>
+<div class="wrap">
+<div class="phase"><span class="tag">Prototype</span>Operational view for staff. Not a real service. Use test details only.</div>
+<main id="main">${body}</main>
+</div>
+<footer class="footer"><div class="wrap">Prototype. A real service would need staff sign-in and permissions for these screens.
+<a href="/operational">Operational home</a> · <a href="/">Public service</a></div></footer>
+</body></html>`;
+  }
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} - ${esc(serviceName)}</title><style>${CSS}</style></head><body>
@@ -268,9 +300,6 @@ export function settingsPage(req, settings, saved = false) {
        <fieldset class="form-group"><legend>Language of One Login's pages</legend>
          <p class="hint">Sent as <code>ui_locales</code>.</p>
          ${choices("radio", "uiLocales", LOCALES, settings.uiLocales)}</fieldset>
-       <fieldset class="form-group"><legend>Application reference</legend>
-         <p class="hint">Not a One Login setting: whether ${esc(serviceName)} asks which application an identity check is for, so checks by several people can be grouped.</p>
-         <div class="choice"><input type="checkbox" id="askReference" name="askReference"${settings.askReference ? " checked" : ""}><label for="askReference">Ask for an application reference before proving identity</label></div></fieldset>
        <fieldset class="form-group"><legend>PKCE</legend>
          <p class="hint">Needed if the client's configuration enforces PKCE.</p>
          <div class="choice"><input type="checkbox" id="pkce" name="pkce"${settings.pkce ? " checked" : ""}><label for="pkce">Send a PKCE code challenge (S256)</label></div></fieldset>
@@ -335,25 +364,6 @@ async function applicationsList(userId) {
     <tbody>${rows.join("")}</tbody></table>`;
 }
 
-function referencePage(req, { value = "", error } = {}) {
-  return layout(
-    `${error ? "Error: " : ""}What is your application reference?`,
-    `${error ? `<div class="notice" style="border-color:#d4351c"><h2 class="title" style="background:#d4351c">There is a problem</h2><div class="body"><p><a href="#reference">${esc(error)}</a></p></div></div>` : ""}
-     <form method="post" action="/application-reference" novalidate>
-       <h1><label for="reference">What is your application reference?</label></h1>
-       <p class="hint" id="reference-hint">You'll find it in the email or letter about the application. For example, ASN-4821-KQ.<br>If more than one person is on the application, each of you uses the same reference.</p>
-       ${error ? `<p id="reference-error" style="color:#d4351c;font-weight:700;margin:0 0 10px">${esc(error)}</p>` : ""}
-       <input id="reference" name="reference" type="text" autocomplete="off" spellcheck="false" value="${esc(value)}"
-         aria-describedby="reference-hint${error ? " reference-error" : ""}"
-         style="font:inherit;font-size:19px;padding:6px 8px;border:2px solid ${error ? "#d4351c" : "#0b0c0c"};width:100%;max-width:14em;margin-bottom:30px;text-transform:uppercase">
-       <div><button class="btn" type="submit" id="save-reference">Continue</button></div>
-     </form>
-     <p><a href="/application-reference/none" id="no-reference">I do not have an application reference</a></p>
-     <p class="hint">You can still prove your identity. You can add it to an application later, and use it for more than one.</p>
-     <p><a href="/account">Cancel</a></p>`,
-    req
-  );
-}
 
 // --- Routes ---------------------------------------------------------------------------------
 
@@ -385,19 +395,9 @@ export function serviceRoutes({ startJourney }) {
   });
 
   // Docs: "Go to your service start page. Select Start." Already signed in? Skip straight on.
-  // An invitation link can carry the reference: /start?reference=ASN-4821-KQ
+  // People join an application only through an invitation link (/invite/...), never by typing a reference.
   r.get("/start", (req, res, next) => {
-    const fromLink = normaliseReference(req.query.reference);
-    if (fromLink) {
-      req.session.applicationRef = fromLink;
-      delete req.session.noReference;
-    }
-    if (req.session.user) return res.redirect(fromLink ? "/application-reference" : "/account");
-    const settings = readSettings(req);
-    // Identity in the same request as sign-in: ask for the reference before going to One Login.
-    if (settings.identity === "single" && settings.askReference && !req.session.applicationRef && !req.session.noReference) {
-      return res.redirect("/application-reference");
-    }
+    if (req.session.user) return res.redirect("/account");
     go("auth")(req, res, next);
   });
 
@@ -418,12 +418,12 @@ export function serviceRoutes({ startJourney }) {
            <p>You proved your identity on ${esc(new Date(u.identityAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }))}.</p>
            <p id="identity-used-for">${usedFor.length
              ? `You've used it for ${usedFor.length === 1 ? "application" : `${usedFor.length} applications`}: ${usedFor.map((r) => `<strong>${esc(r)}</strong>`).join(", ")}.`
-             : "It is not linked to an application yet. You can use it for as many applications as you need."}</p>
+             : "It is not linked to an application yet. If you're invited to prove your identity for an application, you can use it without proving it again."}</p>
            <p><a href="/check-details">View your details</a></p></div></div>`
       : `<div class="notice"><h2 class="title">Important</h2><div class="body">
            <p><strong>You need to prove your identity before you can continue.</strong></p>
            <p>You only need to do this once.</p>
-           <a class="btn" href="${settings.askReference ? "/application-reference" : "/prove-your-identity"}" id="prove-identity">Prove your identity</a></div></div>`;
+           <a class="btn" href="/prove-your-identity" id="prove-identity">Prove your identity</a></div></div>`;
     const applications = await applicationsList(u.userId);
     res.send(
       layout(
@@ -432,7 +432,6 @@ export function serviceRoutes({ startJourney }) {
          <h1>${name ? `Welcome, ${esc(name)}` : "You've signed in"}</h1>
          ${body}
          ${applications}
-         ${u.identity && settings.askReference ? `<p><a class="btn secondary" href="/application-reference?new=1" id="add-application">Use my identity for an application</a></p>` : ""}
          <h2>Your GOV.UK One Login</h2>
          <table class="summary"><tbody>
            <tr><th scope="row">Email address</th><td id="email">${esc(u.userinfo?.email ?? "Not shared")}</td></tr>
@@ -469,7 +468,8 @@ export function serviceRoutes({ startJourney }) {
   r.get("/prove-your-identity/start", signedIn, async (req, res, next) => {
     try {
       // After a Post Office check, the result belongs to the application they started it for.
-      let applicationRef = req.session.applicationRef;
+      // Only an invitation links a check to an application.
+      let applicationRef = req.session.invite ? req.session.applicationRef : undefined;
       if (!applicationRef && req.session.user.inPersonReturn) {
         applicationRef = (await getProfile(req.session.user.userId))?.lastApplicationRef ?? undefined;
       }
@@ -537,11 +537,11 @@ export function serviceRoutes({ startJourney }) {
            app
              ? `<h2>Who's on this application</h2>
                 <p id="application-progress">${app.confirmed} of ${app.total} ${app.total === 1 ? "person has" : "people have"} confirmed their identity for ${esc(appRef)}.${
-                  others > 0 ? "" : " If other people are on this application, they need to sign in and enter the same reference."
+                  others > 0 ? "" : " Anyone else on this application will be sent their own invitation."
                 }</p>`
              : ""
          }
-         ${appRef ? "" : `<p id="no-application">Your identity is not linked to an application yet. When you have an application reference, add it from <a href="/account">your account</a>. You can use the same identity for more than one application.</p>`}
+         ${appRef ? "" : `<p id="no-application">Your identity is not linked to an application yet. If you're invited to prove your identity for an application, you can use it without proving it again.</p>`}
          <p>We've confirmed who you are. You will not need to do this again when you use ${esc(serviceName)}.</p>
          <p>The next time you sign in with GOV.UK One Login, we'll recognise you.</p>
          <h2>What happens next</h2>
@@ -617,43 +617,42 @@ export function serviceRoutes({ startJourney }) {
     res.redirect(303, "/settings");
   });
 
-  // Application reference: groups this person's identity check with everyone else's on the application.
-  r.get("/application-reference", (req, res) => {
-    if (req.query.new) delete req.session.applicationRef;
-    res.send(referencePage(req, { value: req.session.applicationRef ?? "" }));
-  });
-  // No reference (yet): prove identity for the person only. It can be linked to applications later.
-  r.get("/application-reference/none", (req, res) => {
-    delete req.session.applicationRef;
-    req.session.noReference = true;
-    req.session.save(() => res.redirect(req.session.user ? (req.session.user.identity ? "/account" : "/prove-your-identity") : "/start"));
-  });
-  r.post("/application-reference", async (req, res, next) => {
+  // Invitations: an operational user invites each person, and their personal link carries the
+  // application reference, so they never type it. See invitations.js and operational.js.
+  const fmt = (iso) => new Date(iso ?? Date.now()).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  const invitationProblem = (req, title, text) =>
+    layout(title, `<h1>${esc(title)}</h1>${text}<p>If you think this is wrong, contact the person who sent you the invitation.</p>`, req);
+
+  // Where to go once someone has signed in through an invitation.
+  r.get("/invite/continue", signedIn, async (req, res, next) => {
     try {
-      const raw = String(req.body.reference ?? "");
-      const ref = normaliseReference(raw);
-      if (!raw.trim()) return res.status(400).send(referencePage(req, { error: "Enter your application reference" }));
-      if (!ref) {
-        return res.status(400).send(
-          referencePage(req, { value: raw, error: "Enter a reference of 4 to 24 letters, numbers and hyphens, like ASN-4821-KQ" })
-        );
-      }
-      req.session.applicationRef = ref;
-      delete req.session.noReference;
+      const inv = req.session.invite;
+      if (!inv) return res.redirect("/account");
       const u = req.session.user;
-      if (!u) return req.session.save(() => res.redirect(303, "/start"));
-      await addApplicationToProfile(u.userId, ref);
+      const claimed = await claim(inv.reference, inv.inviteId, u.userId, u.userinfo?.email);
+      if (!claimed.ok) {
+        delete req.session.invite;
+        delete req.session.applicationRef;
+        return req.session.save(() => res.redirect("/invite/used"));
+      }
+      req.session.applicationRef = inv.reference;
+      await addApplicationToProfile(u.userId, inv.reference);
       // Already confirmed on this application? It keeps the identity check it was linked to.
-      // Already proved their identity? Offer to reuse it rather than doing it all again.
-      const next = isConfirmedOn(await getApplication(ref), u.userId)
-        ? "/application-reference/already-linked"
-        : u.identity ? "/application-reference/reuse" : "/prove-your-identity";
-      req.session.save(() => res.redirect(303, next));
+      // Already proved their identity? Offer to use it rather than doing it all again.
+      const next = isConfirmedOn(await getApplication(inv.reference), u.userId)
+        ? "/invite/already-confirmed"
+        : u.identity ? "/invite/use-identity" : "/prove-your-identity";
+      req.session.save(() => res.redirect(next));
     } catch (err) {
       next(err);
     }
   });
-  r.get("/application-reference/already-linked", signedIn, async (req, res) => {
+  r.get("/invite/used", (req, res) =>
+    res.status(403).send(
+      invitationProblem(req, "This invitation has already been used", `<p id="invite-used">Someone else has already signed in with this invitation. Each invitation link can only be used by one person.</p>`)
+    )
+  );
+  r.get("/invite/already-confirmed", signedIn, async (req, res) => {
     const ref = req.session.applicationRef;
     const mine = ref ? (await getApplication(ref))?.parties?.[req.session.user.userId] : undefined;
     if (mine?.status !== "identity_confirmed") return res.redirect("/account");
@@ -662,34 +661,34 @@ export function serviceRoutes({ startJourney }) {
         "Your identity is already confirmed for this application",
         `<span class="caption">Application ${esc(ref)}</span>
          <h1>Your identity is already confirmed for this application</h1>
-         <p id="already-linked">Application ${esc(ref)} uses the identity you proved on ${esc(new Date(mine.verifiedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }))}. You do not need to do anything else.</p>
+         <p id="already-linked">Application ${esc(ref)} uses the identity you proved on ${esc(fmt(mine.verifiedAt))}. You do not need to do anything else.</p>
          <p><a class="btn" href="/account">Go to your account</a></p>`,
         req
       )
     );
   });
-  r.get("/application-reference/reuse", signedIn, (req, res) => {
+  r.get("/invite/use-identity", signedIn, (req, res) => {
     const u = req.session.user;
     const ref = req.session.applicationRef;
-    if (!ref || !u.identity) return res.redirect("/account");
+    if (!ref || !u.identity || !req.session.invite) return res.redirect("/account");
     res.send(
       layout(
         "Use your confirmed identity",
         `<span class="caption">Application ${esc(ref)}</span>
          <h1>You've already proved your identity</h1>
-         <p>GOV.UK One Login confirmed your identity on ${esc(new Date(u.identityAt ?? Date.now()).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }))}, as <strong>${esc(nameOf(u.identity) ?? "you")}</strong>.</p>
+         <p>GOV.UK One Login confirmed your identity on ${esc(fmt(u.identityAt))}, as <strong>${esc(nameOf(u.identity) ?? "you")}</strong>.</p>
          <p>You can use this for application ${esc(ref)}, or prove your identity again.</p>
-         <form method="post" action="/application-reference/reuse"><button class="btn" type="submit" id="reuse-identity">Use my confirmed identity</button></form>
+         <form method="post" action="/invite/use-identity"><button class="btn" type="submit" id="reuse-identity">Use my confirmed identity</button></form>
          <p><a href="/prove-your-identity" id="prove-again">Prove my identity again</a></p>`,
         req
       )
     );
   });
-  r.post("/application-reference/reuse", signedIn, async (req, res, next) => {
+  r.post("/invite/use-identity", signedIn, async (req, res, next) => {
     try {
       const u = req.session.user;
       const ref = req.session.applicationRef;
-      if (!ref || !u.identity) return res.redirect(303, "/account");
+      if (!ref || !u.identity || !req.session.invite) return res.redirect(303, "/account");
       // Link the application to the person's existing identity check (one check, many applications).
       let check = u.identity.checkId ? await getIdentityCheck(u.identity.checkId) : undefined;
       if (!check) {
@@ -701,6 +700,53 @@ export function serviceRoutes({ startJourney }) {
       await recordParty(ref, u.userId, { ...confirmedParty(check), reused: true });
       u.detailsConfirmedAt = new Date().toISOString();
       req.session.save(() => res.redirect(303, "/confirmation"));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // The personal link from the invitation email.
+  r.get("/invite/:token", async (req, res, next) => {
+    try {
+      const found = await resolveLink(req.params.token);
+      if (!found) {
+        return res.status(404).send(
+          invitationProblem(req, "This invitation link does not work", `<p id="invite-invalid">The link may have been copied wrongly, may have expired, or may have been replaced by a newer invitation.</p>`)
+        );
+      }
+      await markOpened(found.reference, found.inviteId);
+      const { invitation, reference } = found;
+      res.send(
+        layout(
+          "You've been invited to prove your identity",
+          `<span class="caption">Application ${esc(reference)}</span>
+           <h1>You've been invited to prove your identity</h1>
+           <p>You've been asked to prove your identity for an application. You'll do this with GOV.UK One Login.</p>
+           <table class="summary"><tbody>
+             <tr><th scope="row">Application reference</th><td id="invite-reference">${esc(reference)}</td></tr>
+             <tr><th scope="row">Invitation for</th><td>${esc(invitation.name)}</td></tr>
+             <tr><th scope="row">Your recorded role</th><td>${esc(ROLES[invitation.role] ?? invitation.role)}</td></tr>
+           </tbody></table>
+           <h2>What happens next</h2>
+           <p>You'll sign in or create a GOV.UK One Login, then prove your identity, usually with photo ID such as a passport or driving licence. Only you can do this: nobody else can prove your identity for you.</p>
+           <p>If you've already proved your identity with us, you can use that instead.</p>
+           <form method="post" action="/invite/${esc(req.params.token)}"><button class="btn start" type="submit" id="accept-invite">Continue</button></form>
+           <p class="small">If this invitation is not for you, do not continue.</p>`,
+          req
+        )
+      );
+    } catch (err) {
+      next(err);
+    }
+  });
+  r.post("/invite/:token", async (req, res, next) => {
+    try {
+      const found = await resolveLink(req.params.token);
+      if (!found) return res.redirect(303, `/invite/${encodeURIComponent(req.params.token)}`);
+      req.session.invite = { reference: found.reference, inviteId: found.inviteId };
+      req.session.applicationRef = found.reference;
+      if (req.session.user) return req.session.save(() => res.redirect(303, "/invite/continue"));
+      go("auth")(req, res, next); // sign in (and, in same-request mode, prove identity) first
     } catch (err) {
       next(err);
     }

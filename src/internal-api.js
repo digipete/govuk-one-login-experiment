@@ -8,6 +8,7 @@ import { log, metric, requestContext } from "./log.js";
 import { getProfile, redeemHandoffCode } from "./users.js";
 import { forCaseworker, getApplication, normaliseReference } from "./applications.js";
 import { forCaseworker as checkForCaseworker, getIdentityCheck } from "./identities.js";
+import { invitationRows } from "./invitations.js";
 
 function requireIamCaller(req, res, next) {
   if (config.internalAuth === "none") {
@@ -58,7 +59,9 @@ internalApi.get("/v1/applications/:reference", async (req, res, next) => {
     const app = ref ? await getApplication(ref) : undefined;
     log("info", "application lookup", { caller: req.caller, requestId: req.requestId, found: Boolean(app) });
     if (!app) return res.status(404).json({ error: "not_found" });
-    res.set("cache-control", "no-store").json({ application: forCaseworker(app) });
+    res.set("cache-control", "no-store").json({
+      application: { ...forCaseworker(app), description: app.description ?? null, invitations: invitationRows(app) },
+    });
   } catch (err) {
     next(err);
   }

@@ -1,0 +1,302 @@
+// Operational (staff) screens: create a reference, invite people to prove their identity,
+// and find a reference to see every identity check requested against it.
+//
+// Started from the thinking in the assent-identity-circle prototype (operational home, find,
+// quick request, invitation preview), connected here to real GOV.UK One Login checks.
+// Prototype only: protected by the prototype password, not by staff sign-in and permissions.
+import express from "express";
+import { config } from "./config.js";
+import { log } from "./log.js";
+import { normaliseReference } from "./applications.js";
+import {
+  INVITE_STATUS, ROLES, createReference, findReference, invitationRows, invite, isValidEmail, recentReferences, resend,
+} from "./invitations.js";
+import { esc, layout } from "./service.js";
+
+const page = (req, title, body) => layout(title, body, req, { area: "operational" });
+const date = (iso, time = false) =>
+  iso
+    ? new Date(iso).toLocaleString("en-GB", {
+        day: "numeric", month: "long", year: "numeric", ...(time ? { hour: "numeric", minute: "2-digit" } : {}), timeZone: "Europe/London",
+      })
+    : "";
+const statusClass = (s) =>
+  s === "identity_confirmed" ? "done" : ["identity_not_confirmed", "not_finished", "details_missing"].includes(s) ? "bad" : ["sent", "opened"].includes(s) ? "wait" : "";
+const statusTag = (s) => `<strong class="status ${statusClass(s)}">${esc(INVITE_STATUS[s] ?? s)}</strong>`;
+
+function errorSummary(errors) {
+  if (!errors.length) return "";
+  return `<div class="error-summary" role="alert" tabindex="-1"><h2>There is a problem</h2><ul>${errors
+    .map((e) => `<li><a href="#${esc(e.field)}">${esc(e.message)}</a></li>`)
+    .join("")}</ul></div>`;
+}
+const errFor = (errors, field) => errors.find((e) => e.field === field)?.message;
+function input({ id, label, hint, value, error, type = "text", attrs = "" }) {
+  return `<div class="field${error ? " error" : ""}"><label for="${id}">${esc(label)}</label>
+    ${hint ? `<p class="hint" id="${id}-hint">${esc(hint)}</p>` : ""}${error ? `<p class="msg" id="${id}-error">${esc(error)}</p>` : ""}
+    <input id="${id}" name="${id}" type="${type}" value="${esc(value ?? "")}" spellcheck="false" autocomplete="off" ${attrs}
+      ${hint || error ? `aria-describedby="${hint ? `${id}-hint` : ""}${error ? ` ${id}-error` : ""}"` : ""}></div>`;
+}
+
+// The invitation email, as the person would receive it. The link is real and works.
+function emailPreview({ reference, invitation, token }) {
+  const link = `${config.baseUrl}/invite/${token}`;
+  return `<div class="email" aria-label="Invitation email (preview)" id="email-preview">
+    <div class="meta"><p><strong>From:</strong> ${esc(config.serviceName)} identity checks</p>
+      <p><strong>To:</strong> ${esc(invitation.email)}</p>
+      <p><strong>Subject:</strong> Prove your identity for application ${esc(reference)}</p></div>
+    <p>Dear ${esc(invitation.name)},</p>
+    <p>You've been asked to prove your identity for application <strong>${esc(reference)}</strong>, where you are recorded as <strong>${esc((ROLES[invitation.role] ?? invitation.role).toLowerCase())}</strong>.</p>
+    <p>You can prove your identity online using GOV.UK One Login. It usually takes about 10 minutes. You will not need to enter the application reference: this link is just for you.</p>
+    <p><a href="${esc(link)}" id="invite-link">Prove your identity</a></p>
+    <p>You do not need to pay anything. Proving your identity does not authorise a payment or transfer a property.</p>
+    <p>If you do not recognise this email, do not select the link. Contact us and quote the reference above.</p>
+    <p>${esc(config.serviceName)}</p></div>
+    <p class="small">This is a prototype: no email has been sent. The link works for 28 days and only for the person who signs in with it first. Copy it to test: <code id="invite-url">${esc(link)}</code></p>`;
+}
+
+export function operationalRoutes() {
+  const r = express.Router();
+  r.use("/operational", express.urlencoded({ extended: false, limit: "8kb" }));
+  // Browsers send the prototype password with any request, so refuse form posts from other sites.
+  r.post("/operational/*splat", (req, res, next) => {
+    const origin = req.get("origin");
+    if (origin && origin !== new URL(config.baseUrl).origin) {
+      log("warn", "operational post from another site refused", { requestId: req.requestId });
+      return res.status(403).send("Forbidden");
+    }
+    next();
+  });
+
+  r.get("/operational", async (req, res, next) => {
+    try {
+      const refs = await recentReferences();
+      res.send(
+        page(
+          req,
+          "Identity checks",
+          `<span class="caption">Operational view</span>
+         <h1>Identity checks for applications</h1>
+         <p>Create a reference for an application, invite the people who need to prove their identity, and see how their checks are going.</p>
+         <h2>Add a new reference</h2>
+         <p>Start a new application and invite people to it.</p>
+         <a class="btn" href="/operational/references/new" id="add-reference">Add a new reference</a>
+         <h2>Find a reference</h2>
+         <form method="get" action="/operational/find" novalidate>
+           ${input({ id: "reference", label: "Application reference", hint: "For example, ASN-4821-KQ", attrs: 'style="text-transform:uppercase"' })}
+           <button class="btn" type="submit" id="find">Find</button></form>
+         ${
+           refs.length
+             ? `<h2>Recent references</h2><ul id="recent">${refs.map((ref) => `<li><a href="/operational/references/${esc(ref)}">${esc(ref)}</a></li>`).join("")}</ul>`
+             : ""
+         }`
+        )
+      );
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  r.get("/operational/find", async (req, res, next) => {
+    try {
+      const raw = String(req.query.reference ?? "").trim();
+      const errors = [];
+      if (!raw) errors.push({ field: "reference", message: "Enter an application reference" });
+      else {
+        const { ref, app } = await findReference(raw);
+        if (app) return res.redirect(`/operational/references/${ref}`);
+        errors.push({ field: "reference", message: `No reference found for ${raw}. Check it and try again.` });
+      }
+      log("info", "operational reference search", { requestId: req.requestId, found: false });
+      res.status(404).send(
+        page(
+          req,
+          "Error: Find a reference",
+          `${errorSummary(errors)}<h1>Find a reference</h1>
+         <form method="get" action="/operational/find" novalidate>
+           ${input({ id: "reference", label: "Application reference", hint: "For example, ASN-4821-KQ", value: raw, error: errFor(errors, "reference"), attrs: 'style="text-transform:uppercase"' })}
+           <button class="btn" type="submit" id="find">Find</button></form>
+         <p><a href="/operational">Back to operational home</a></p>`
+        )
+      );
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  const newReferencePage = (req, { values = {}, errors = [], existing } = {}) =>
+    page(
+      req,
+      `${errors.length ? "Error: " : ""}Add a new reference`,
+      `${errorSummary(errors)}<h1>Add a new reference</h1>
+       <form method="post" action="/operational/references/new" novalidate>
+         ${input({ id: "reference", label: "Application reference (optional)", hint: "Leave blank and we'll create one, like ASN-4821-KQ. Or enter an existing reference: 4 to 24 letters, numbers and hyphens.", value: values.reference, error: errFor(errors, "reference"), attrs: 'style="text-transform:uppercase"' })}
+         ${existing ? `<p><a href="/operational/references/${esc(existing)}" id="open-existing">Open ${esc(existing)}</a></p>` : ""}
+         ${input({ id: "description", label: "What is it for? (optional)", hint: "Shown to staff only. For example, the property address or the name of the person who died.", value: values.description, error: errFor(errors, "description") })}
+         <button class="btn" type="submit" id="create-reference">Create reference</button></form>
+       <p><a href="/operational">Cancel</a></p>`
+    );
+  r.get("/operational/references/new", (req, res) => res.send(newReferencePage(req)));
+  r.post("/operational/references/new", async (req, res, next) => {
+    try {
+      const raw = String(req.body.reference ?? "").trim();
+      const description = String(req.body.description ?? "").trim().slice(0, 200);
+      const ref = raw ? normaliseReference(raw) : undefined;
+      if (raw && !ref) {
+        return res.status(400).send(
+          newReferencePage(req, { values: { reference: raw, description }, errors: [{ field: "reference", message: "Enter a reference of 4 to 24 letters, numbers and hyphens, or leave it blank" }] })
+        );
+      }
+      const result = await createReference({ reference: ref, description });
+      if (!result.created) {
+        return res.status(400).send(
+          newReferencePage(req, {
+            values: { reference: raw, description },
+            errors: [{ field: "reference", message: `${result.reference} already exists. Open it to invite people, or enter a different reference` }],
+            existing: result.reference,
+          })
+        );
+      }
+      log("info", "reference created", { requestId: req.requestId, reference: result.reference });
+      res.redirect(303, `/operational/references/${result.reference}?created=1`);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // The reference: every identity check requested against it, and how each is going.
+  r.get("/operational/references/:ref", async (req, res, next) => {
+    try {
+      const { ref, app } = await findReference(req.params.ref);
+      if (!app) return res.redirect(`/operational/find?reference=${encodeURIComponent(req.params.ref)}`);
+      const rows = invitationRows(app);
+      const confirmed = rows.filter((x) => x.status === "identity_confirmed").length;
+      const flagged = rows.filter((x) => x.emailMismatch).length;
+      const table = rows.length
+        ? `<table class="table stack" id="checks"><caption>Identity checks requested</caption>
+           <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Email</th><th scope="col">Status</th><th scope="col">Confirmed as</th><th scope="col"><span class="small">Actions</span></th></tr></thead>
+           <tbody>${rows
+             .map(
+               (x) => `<tr data-invite="${esc(x.inviteId)}">
+             <td data-l="Name"><strong>${esc(x.name)}</strong></td>
+             <td data-l="Role">${esc(x.roleText)}</td>
+             <td data-l="Email">${esc(x.email)}${
+               x.oneLoginEmail ? `<span class="small" style="display:block">Signed in as ${esc(x.oneLoginEmail)}</span>` : ""
+             }${x.emailMismatch ? `<span class="flag email-mismatch">Different email used</span>` : ""}</td>
+             <td data-l="Status">${statusTag(x.status)}<span class="small" style="display:block">${
+               x.verifiedAt ? `Confirmed ${esc(date(x.verifiedAt))}` : `Sent ${esc(date(x.sentAt))}`
+             }</span></td>
+             <td data-l="Confirmed as">${x.verifiedName ? esc(x.verifiedName) : '<span class="small">Not yet</span>'}</td>
+             <td>${
+               x.status === "identity_confirmed"
+                 ? ""
+                 : `<form method="post" action="/operational/references/${esc(ref)}/invitations/${esc(x.inviteId)}/resend"><button class="btn secondary" type="submit" style="margin:0;font-size:16px">Resend</button></form>`
+             }</td></tr>`
+             )
+             .join("")}</tbody></table>`
+        : `<p id="no-checks">Nobody has been invited yet.</p>`;
+      res.send(
+        page(
+          req,
+          `Identity checks for ${ref}`,
+          `${req.query.created ? `<div class="notice success"><h2 class="title">Reference created</h2><div class="body"><p id="created">${esc(ref)} is ready. Invite the people who need to prove their identity.</p></div></div>` : ""}
+         <span class="caption">Application reference</span>
+         <h1 id="reference-title">${esc(ref)}</h1>
+         <table class="summary" style="max-width:640px"><tbody>
+           ${app.description ? `<tr><th scope="row">What it's for</th><td>${esc(app.description)}</td></tr>` : ""}
+           <tr><th scope="row">Created</th><td>${esc(date(app.createdAt, true))}</td></tr>
+           <tr><th scope="row">People invited</th><td id="invited-count">${rows.length}</td></tr>
+           <tr><th scope="row">Identity confirmed</th><td id="confirmed-count">${confirmed} of ${rows.length}</td></tr>
+           ${flagged ? `<tr><th scope="row">Needs review</th><td>${flagged} signed in with a different email address</td></tr>` : ""}
+         </tbody></table>
+         <a class="btn" href="/operational/references/${esc(ref)}/invite" id="invite-person">Invite someone to prove their identity</a>
+         ${table}
+         <p class="small">Statuses come from each person's own GOV.UK One Login identity check. Nobody can prove someone else's identity for them.</p>
+         <p><a href="/operational">Back to operational home</a></p>`
+        )
+      );
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  const invitePage = (req, ref, { values = {}, errors = [] } = {}) =>
+    page(
+      req,
+      `${errors.length ? "Error: " : ""}Invite someone`,
+      `${errorSummary(errors)}<span class="caption">${esc(ref)}</span><h1>Invite someone to prove their identity</h1>
+       <form method="post" action="/operational/references/${esc(ref)}/invite" novalidate>
+         ${input({ id: "name", label: "Full name", value: values.name, error: errFor(errors, "name") })}
+         ${input({ id: "email", label: "Email address", hint: "We'll send the invitation here.", type: "email", value: values.email, error: errFor(errors, "email") })}
+         <div class="field${errFor(errors, "role") ? " error" : ""}"><label for="role">Role</label>
+           ${errFor(errors, "role") ? `<p class="msg">${esc(errFor(errors, "role"))}</p>` : ""}
+           <select id="role" name="role"><option value="">Choose a role</option>${Object.entries(ROLES)
+             .map(([k, v]) => `<option value="${k}"${values.role === k ? " selected" : ""}>${esc(v)}</option>`)
+             .join("")}</select></div>
+         <button class="btn" type="submit" id="send-invite">Send invitation</button></form>
+       <p><a href="/operational/references/${esc(ref)}">Cancel</a></p>`
+    );
+  r.get("/operational/references/:ref/invite", async (req, res, next) => {
+    try {
+      const { ref, app } = await findReference(req.params.ref);
+      if (!app) return res.redirect("/operational");
+      res.send(invitePage(req, ref));
+    } catch (err) {
+      next(err);
+    }
+  });
+  r.post("/operational/references/:ref/invite", async (req, res, next) => {
+    try {
+      const { ref, app } = await findReference(req.params.ref);
+      if (!app) return res.redirect(303, "/operational");
+      const values = {
+        name: String(req.body.name ?? "").trim().slice(0, 100),
+        email: String(req.body.email ?? "").trim().slice(0, 254),
+        role: String(req.body.role ?? ""),
+      };
+      const errors = [];
+      if (!values.name) errors.push({ field: "name", message: "Enter the person's full name" });
+      if (!values.email) errors.push({ field: "email", message: "Enter an email address" });
+      else if (!isValidEmail(values.email)) errors.push({ field: "email", message: "Enter an email address in the correct format, like name@example.com" });
+      if (!ROLES[values.role]) errors.push({ field: "role", message: "Choose the person's role" });
+      if (errors.length) return res.status(400).send(invitePage(req, ref, { values, errors }));
+      const result = await invite(ref, values);
+      if (result.duplicate) {
+        return res.status(400).send(
+          invitePage(req, ref, { values, errors: [{ field: "email", message: `${values.email} has already been invited to ${ref}. Resend their invitation from the reference page instead` }] })
+        );
+      }
+      log("info", "invitation created", { requestId: req.requestId, reference: ref, inviteId: result.invitation.inviteId });
+      res.send(sentPage(req, ref, result));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  r.post("/operational/references/:ref/invitations/:inviteId/resend", async (req, res, next) => {
+    try {
+      const { ref, app } = await findReference(req.params.ref);
+      const result = app ? await resend(ref, String(req.params.inviteId)) : undefined;
+      if (!result) return res.redirect(303, app ? `/operational/references/${ref}` : "/operational");
+      log("info", "invitation resent", { requestId: req.requestId, reference: ref, inviteId: result.invitation.inviteId });
+      res.send(sentPage(req, ref, result, true));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  function sentPage(req, ref, { invitation, token }, resent = false) {
+    return page(
+      req,
+      "Invitation sent",
+      `<div class="panel" id="invitation-sent"><h1>Invitation ${resent ? "sent again" : "sent"}</h1><p>to ${esc(invitation.name)}</p></div>
+       ${resent ? "<p>The previous link no longer works.</p>" : ""}
+       <h2>The email they'll receive</h2>
+       ${emailPreview({ reference: ref, invitation, token })}
+       <a class="btn" href="/operational/references/${esc(ref)}" id="back-to-reference">View identity checks for ${esc(ref)}</a>
+       <a class="btn secondary" href="/operational/references/${esc(ref)}/invite" id="invite-another">Invite someone else</a>`
+    );
+  }
+
+  return r;
+}

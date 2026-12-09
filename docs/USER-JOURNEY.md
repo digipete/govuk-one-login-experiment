@@ -24,7 +24,10 @@ flowchart TD
 |---|---|---|
 | `/` | Start page: what the service is for, what you need, **Start now** | Always |
 | `/account` | "You've signed in" or "Welcome, *name*", with a prompt to prove identity if not done yet | After sign-in |
-| `/application-reference` | "What is your application reference?", then *use your confirmed identity* if already proven | Before proving identity |
+| `/invite/{link}` | "You've been invited to prove your identity", with the application reference and the person's role, and **Continue** | From the invitation email |
+| `/invite/use-identity` | "You've already proved your identity": **Use my confirmed identity**, or prove it again | Invited, and already proven |
+| `/invite/already-confirmed` | "Your identity is already confirmed for this application" | Invitation opened again after confirming |
+| `/invite/used` | "This invitation has already been used" | Someone else's link |
 | `/prove-your-identity` | What you'll need and the three ways to do it (ID Check app, online, Post Office) | Before going to One Login |
 | `/check-details` | Name, date of birth and address from One Login, with **Confirm and continue** | Identity proven |
 | `/confirmation` | Green panel "You've proved your identity" with a reference number | Details confirmed |
@@ -39,18 +42,44 @@ flowchart TD
 
 A returning user is recognised: their proven identity is kept against our own user ID (never One Login's `sub`), so the next sign-in goes straight to "Welcome, *name*".
 
-## Applications: grouping identity checks by reference
+## Applications and invitations
 
-Several people can be on one application. Before proving their identity, each person enters the **application reference**, for example `ASN-4821-KQ`, and their identity check is recorded against it.
+Several people can be on one application. An **operational user** (staff) creates a reference for the application and invites each person who needs to prove their identity. Each person gets their **own link**, which carries the reference, so they never type it. People can't join an application by typing a reference.
 
 ```mermaid
 flowchart LR
-    A["Person A signs in"] --> RA["Enters ASN-4821-KQ"] --> PA["Proves identity"] --> APP[("Application ASN-4821-KQ<br>A: confirmed<br>B: confirmed")]
-    B["Person B signs in"] --> RB["Enters ASN-4821-KQ"] --> PB["Proves identity"] --> APP
-    APP --> BO["Back office:<br>GET /internal/v1/applications/ASN-4821-KQ"]
+    OP["Operational user"] -->|"Add a new reference"| APP[("Application ASN-4821-KQ")]
+    OP -->|"Invite Kim (executor)"| LA["Kim's personal link"]
+    OP -->|"Invite Sam (beneficiary)"| LB["Sam's personal link"]
+    LA --> KA["Kim signs in with One Login<br>and proves identity"] --> APP
+    LB --> SB["Sam signs in with One Login<br>and proves identity"] --> APP
+    APP --> FIND["Find a reference:<br>who's confirmed, who's outstanding"]
 ```
 
-How people, identity checks and applications relate: a person can have one or more identity checks over time, and each confirmed check can be used by any number of applications, or by none.
+### The operational screens (`/operational`)
+
+| Page | What staff see |
+|---|---|
+| `/operational` | **Add a new reference**, **Find a reference** and a list of recent references |
+| `/operational/references/new` | Enter a reference, or leave it blank to create one like `ASN-4821-KQ`, plus an optional note (for example the property address). A reference can't be created twice |
+| `/operational/references/{ref}` | The reference, counts (invited, confirmed, needs review) and a table of **identity checks requested**: name, role, email, status, the name One Login confirmed, and **Resend** |
+| `/operational/references/{ref}/invite` | Name, email and role (executor, administrator, beneficiary, attorney, person lodging the application, other). The same email can't be invited twice to one reference |
+| *Invitation sent* | A **preview of the email** the person would receive, with their working personal link. No email is actually sent |
+| `/operational/find?reference=` | Goes to the reference, or says it wasn't found |
+
+Statuses for each person: *Invitation sent*, *Invitation opened*, *Signed in*, *Identity check started*, *Identity confirmed*, *Identity not confirmed*, *Did not finish*, *Identity details not received*.
+
+### How the links work
+
+- **Personal to one account.** Each link is random and only works for the first One Login account that signs in with it. Anyone else is told *This invitation has already been used*. Only a hash of the link is stored, so it can't be read back from the database.
+- **Lasts 28 days.** **Resend** makes a new link, and the old one stops working.
+- **Different email?** If the person signs in to One Login with a different email address from the one they were invited at, their check still counts, and the operational screen shows *Different email used* for someone to review.
+- **Already proved their identity?** They can **use their confirmed identity** for the new application without going through One Login again, or prove it again.
+- **Same-request mode** (Journey settings): the link goes straight through sign-in and identity in one trip to One Login.
+
+### Identities and applications
+
+A person can have one or more identity checks over time, and each confirmed check can be used by any number of applications, or by none.
 
 ```mermaid
 flowchart LR
@@ -61,17 +90,13 @@ flowchart LR
     C2 -. "not linked yet" .-> N["No application"]
 ```
 
-- **Where it's asked:** after signing in, **Prove your identity** goes to *What is your application reference?* first. In Journey settings' "same request" mode, it's asked before going to One Login.
-- **From a link:** `/start?reference=ASN-4821-KQ` fills it in, so an invitation email can carry it.
-- **Each person's status** on the application is one of: *Started*, *Identity confirmed* (with the verified name and date of birth), *Identity not confirmed* (with return codes), *Did not finish*, or *Identity details not received*. A confirmed identity isn't downgraded by a later abandoned attempt.
-- **Already proved?** Someone with a confirmed identity who enters a new reference can **use their confirmed identity** for it, or prove it again.
-- **What people see:** the confirmation page shows "*N of M people have confirmed their identity*" for the application, and *Your account* lists their applications. Other people's names are never shown to users.
-- **One identity, any number of applications (including none).** An identity check belongs to the *person*, not the application. Someone can choose *I do not have an application reference* and prove their identity anyway, then link it to applications later from *Your account* (**Use my identity for an application**), with no need to prove it again. The account page says which applications their identity is used for, or that it isn't linked to any yet. Each application records which check it relies on, and **stays on the check it was linked to**: proving again later creates a new check that belongs to the person and can be used for new applications, but applications already confirmed keep their original check (someone entering such a reference again is told it's already confirmed).
-- **Back office:** `GET /internal/v1/applications/{reference}` (AWS-signed, see [openapi.yaml](openapi.yaml)) returns every person's outcome, with the `identityCheckId` each relies on. `GET /internal/v1/identity-checks/{checkId}` returns one check and every application that uses it (`usedFor`, possibly empty).
-- **Post Office checks:** the result is added to the application the person started it for, even days later, or to no application if they started without one.
-- **Switch it off:** Journey settings → *Application reference*.
+- **No invitation?** People can still sign in and prove their identity. It isn't linked to an application until they're invited, and then they can use it without proving again.
+- **Applications stay on the check they were linked to.** Proving again later creates a new check that belongs to the person and can be used for new applications. Applications already confirmed keep their original check.
+- **What people see:** the confirmation page shows "*N of M people have confirmed their identity*" (everyone invited counts), and *Your account* lists their applications. Other people's names are never shown to users.
+- **Post Office checks:** the result is added to the application the person was invited to, even days later.
+- **Back office API:** `GET /internal/v1/applications/{reference}` (AWS-signed, see [openapi.yaml](openapi.yaml)) returns every invitation and every person's outcome, with the `identityCheckId` each relies on. `GET /internal/v1/identity-checks/{checkId}` returns one check and every application that uses it.
 
-**Prototype limits.** Any well-formed reference (4 to 24 letters, numbers and hyphens) is accepted, and the application is created on first use. A real service would check that the reference exists and that the person is expected on it, for example by sending each party their own invitation link.
+**Prototype limits.** The operational screens are protected only by the prototype password, not by staff sign-in and permissions. Form posts from other websites are refused. No email is sent. A real service would also check references against its case records.
 
 ## Journey settings: play with the assent configuration
 

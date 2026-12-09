@@ -129,7 +129,7 @@ footer{border-top:1px solid var(--rule);color:var(--muted);font-size:14px}
   <div class="wrap">
     <div>
       <h1>Signing in and proving who you are</h1>
-      <p>A screen-by-screen walk through what someone sees when they use GOV.UK One Login to sign in to <b>Assent</b>, our prototype, and then prove their identity. Each step says what they do and what happens behind the scenes, in plain English.</p>
+      <p>A screen-by-screen walk through what someone sees when they're invited to prove their identity for an application in <b>Assent</b>, our prototype: from the invitation email, through signing in with GOV.UK One Login, to proving their identity. Each step says what they do and what happens behind the scenes, in plain English.</p>
     </div>
     <p class="aside">The screens are simplified sketches, not the real GOV.UK One Login pages. The steps follow the GOV.UK One Login documentation. The person, email and documents are made up.</p>
   </div>
@@ -199,7 +199,7 @@ footer{border-top:1px solid var(--rule);color:var(--muted);font-size:14px}
   <div class="wrap ia">
     <div>
       <h2>How identities and applications fit together</h2>
-      <p>Before proving their identity, people can enter the reference of the application they're part of, so everyone's checks for one application are grouped together.</p>
+      <p>Staff create a reference for each application and invite the people who need to prove their identity. Each person gets their own link, which already knows the reference, so everyone's checks for one application are grouped together.</p>
       <p>A proven identity belongs to the <b>person</b>, not to an application. One application can have several people on it. One person can use the same proven identity for several applications, or for none yet.</p>
       <p class="ia-small">Each time someone proves their identity with One Login, Assent keeps a record of that check: whether it passed, the confirmed name and date of birth, and when.</p>
     </div>
@@ -237,12 +237,12 @@ footer{border-top:1px solid var(--rule);color:var(--muted);font-size:14px}
       </table>
       </div>
       <div class="ia-rules">
-        <div><b>Prove once, use many times</b>Someone already proven adds another reference and uses the same identity. No need to go through One Login again</div>
-        <div><b>No application is fine</b>People can prove their identity before they have a reference, and link it later from their account</div>
+        <div><b>Prove once, use many times</b>Someone already proven who is invited to another application uses the same identity. No need to go through One Login again</div>
+        <div><b>No application is fine</b>People can prove their identity before they're invited to anything, and use it when they're invited later</div>
         <div><b>Applications don't change check</b>An application stays on the check it was linked to. If someone proves again later, the new check is only used for new applications</div>
-        <div><b>Who sees what</b>People see their own details and a count, like "1 of 2 confirmed". Only the back office sees everyone on an application</div>
-        <div><b>Post Office checks</b>The result goes to the application the person started from, or to none if they started without one</div>
-        <div><b>Joining an application</b>Each person signs in with their own One Login and enters the same reference, or follows a link that fills it in</div>
+        <div><b>Who sees what</b>People see their own details and a count, like "1 of 2 confirmed". Only staff see everyone on an application</div>
+        <div><b>Post Office checks</b>The result goes to the application the person was invited to, or to none if they had no invitation</div>
+        <div><b>Joining an application</b>Only by invitation. Each person gets their own link, which only works for them, and signs in with their own One Login</div>
       </div>
     </div>
   </div>
@@ -259,7 +259,7 @@ footer{border-top:1px solid var(--rule);color:var(--muted);font-size:14px}
 <script>
 {
 const STAGES=[
- {id:"a",name:"1. Start at Assent"},
+ {id:"a",name:"1. Your invitation"},
  {id:"b",name:"2. Create a One Login"},
  {id:"c",name:"3. Back at Assent"},
  {id:"d",name:"4. Prove your identity"},
@@ -267,11 +267,11 @@ const STAGES=[
 const A="assent",O="ol";
 // Screen parts: [type, ...]. A trailing "!" marks the part the user acts on.
 const S=[
-{st:"a",at:A,t:"Start at Assent",
- scr:[["h","Assent"],["p","Sign in to continue to your application."],["btn","Sign in with GOV.UK One Login","!"]],
- do:"Select Sign in with GOV.UK One Login.",
- bh:"Assent sends you to GOV.UK One Login and asks for a medium-strength sign-in: a password plus a security code.",
- tech:"Redirect to <code>/authorize</code> with <code>vtr=[\"Cl.Cm\"]</code>, <code>state</code> and <code>nonce</code>."},
+{st:"a",at:A,t:"Open your invitation",
+ scr:[["h","You've been invited to prove your identity"],["p","You've been asked to prove your identity for an application. You'll do this with GOV.UK One Login."],["sum",[["Application reference","ASN-4821-KQ"],["Invitation for","Kim Example"],["Your recorded role","Executor"]]],["btn","Continue","!"]],
+ do:"Select Prove your identity in the email you were sent. Check the details, then select Continue.",
+ bh:"Staff at Assent invited you by email. The link is just for you and already knows the application reference, so you never type it. Assent then sends you to GOV.UK One Login and asks for a medium-strength sign-in: a password plus a security code.",
+ tech:"The link works for 28 days and only for the first One Login account that uses it; Assent stores only a hash of it. Then a redirect to <code>/authorize</code> with <code>vtr=[\"Cl.Cm\"]</code>, <code>state</code> and <code>nonce</code>. See <a href=\"#identities-and-applications\">how identities and applications fit together</a>."},
 {st:"b",at:O,t:"Create an account or sign in",
  scr:[["h","Create a GOV.UK One Login or sign in"],["p","You can use the same GOV.UK One Login for other government services."],["btn","Create a GOV.UK One Login","!"],["btn2","Sign in"]],
  do:"First time? Select Create a GOV.UK One Login. If you already have one, select Sign in instead.",
@@ -307,21 +307,11 @@ const S=[
  do:"Select Continue.",
  bh:"One Login sends you back to Assent with a one-time pass. Assent swaps it for a sealed note saying who you are, checks the seal really is One Login's, then asks for your email and phone.",
  tech:"Authorisation code to <code>/token</code> (signed client assertion), ID token signature, issuer, audience, nonce and <code>vot</code> checked, then <code>/userinfo</code>."},
-{st:"c",at:A,t:"Signed in to Assent",
- scr:[["h","You're signed in"],["p","Signed in as kim.example@example.com"],["card",[["b","Prove your identity"],["p","You need to do this before you can submit an application."],["btn","Prove your identity","!"]]],["lnk","Sign out"]],
- do:"You can use Assent now. When you need to do something that requires proof of who you are, select Prove your identity.",
- bh:"Assent has a unique reference for you, plus your email and phone. It doesn't know your name yet.",
- tech:"Assent links One Login's <code>sub</code> to its own user ID rather than using email as the key."},
-{st:"c",at:A,t:"Enter your application reference",
- scr:[["h","What is your application reference?"],["p","You'll find it in the email or letter about the application. If more than one person is on the application, each of you uses the same reference."],["in","Application reference","ASN-4821-KQ","!"],["btn","Continue"],["lnk","I do not have an application reference"]],
- do:"Type the reference from your email or letter and select Continue. If you followed a link from an invitation, it's already filled in. No reference yet? Select I do not have an application reference: you can still prove your identity and link it to an application later.",
- bh:"Assent will group your identity check with everyone else's on this application. Your proven identity still belongs to you, so you can use it for other applications later without proving it again.",
- tech:"A link like <code>/start?reference=ASN-4821-KQ</code> fills this in. The check is stored as its own record and the application points at it. See <a href=\"#identities-and-applications\">how identities and applications fit together</a>."},
 {st:"c",at:A,t:"Ready to prove your identity",
  scr:[["h","Prove your identity with GOV.UK One Login"],["p","You'll go to GOV.UK One Login to prove your identity, then come back here. We'll add the result to application ASN-4821-KQ."],["h4","How you can do it"],["p","Using the GOV.UK ID Check app, online with photo ID and security questions, or at a Post Office."],["btn","Continue","!"]],
  do:"Read what you'll need, then select Continue.",
- bh:"Assent explains the options before handing you over to One Login, and remembers which application this check is for. If you choose a Post Office check, the result still goes to this application when it's ready.",
- tech:""},
+ bh:"You're signed in, so Assent has a unique reference for you, plus your email and phone, but not your name yet. It explains the options before handing you back to One Login, and remembers which application this check is for. If you choose a Post Office check, the result still goes to this application when it's ready. Already proved your identity with Assent? You'd be offered to use it instead.",
+ tech:"Assent links One Login's <code>sub</code> to its own user ID rather than using email as the key. If you signed in with a different email from the one you were invited at, staff see it flagged."},
 {st:"d",at:O,t:"Start proving your identity",
  scr:[["h","You need to prove your identity"],["p","You'll need to answer some questions and may need photo ID."],["btn","Continue","!"]],
  do:"Select Continue.",

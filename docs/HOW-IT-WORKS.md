@@ -30,7 +30,8 @@ These are the web pages someone uses in their browser:
 
 - **Start page.** What the service is for, what you'll need, and a **Start now** button.
 - **Your account.** Shows you're signed in, and asks you to prove your identity if you haven't yet.
-- **Application reference.** Before proving their identity, people enter the reference of the application they're part of. When several people are on one application, each person's identity check is grouped under that reference, so the team can see who has confirmed their identity. See [how identities and applications fit together](#how-identities-and-applications-fit-together).
+- **Invitations.** Staff invite each person on an application by email. Each person gets their own link, which already knows the application's reference, so they never have to type it. See [how identities and applications fit together](#how-identities-and-applications-fit-together).
+- **Operational screens** (for staff). Add a new reference, invite people to prove their identity, and find a reference to see who has confirmed their identity and who hasn't. In the prototype, the invitation email is shown on screen rather than sent.
 - **Prove your identity.** Explains what happens next (photo ID, the app, online or at a Post Office) before sending you to One Login.
 - **Check your details.** Shows your name, date of birth and address, as confirmed by One Login.
 - **Confirmation.** "You've proved your identity", with a reference number.
@@ -79,12 +80,12 @@ What the back office sees for each application:
 
 The rules:
 
-- **Prove once, use many times.** Someone already proven adds another reference and uses the same identity. No need to go through One Login again.
-- **No application is fine.** People can prove their identity before they have a reference, and link it later from their account.
+- **Prove once, use many times.** Someone already proven who is invited to another application uses the same identity. No need to go through One Login again.
+- **No application is fine.** People can prove their identity before they're invited to anything. When they're invited later, they use the identity they already proved.
 - **Applications don't change check.** An application stays on the check it was linked to. If someone proves again later, the new check is only used for new applications.
-- **Who sees what.** People see their own details and a count, like "1 of 2 confirmed". Only the back office sees everyone on an application.
-- **Post Office checks.** The result goes to the application the person started from, or to none if they started without one.
-- **Joining an application.** Each person signs in with their own One Login and enters the same reference, or follows a link that fills it in.
+- **Who sees what.** People see their own details and a count, like "1 of 2 confirmed". Only staff see everyone on an application, including anyone who signed in with a different email address from the one they were invited at.
+- **Post Office checks.** The result goes to the application the person was invited to, or to none if they started without an invitation.
+- **Joining an application.** Only by invitation. Each person gets their own link, which only works for them, and signs in with their own One Login.
 
 ## 2. Behind the scenes: the part in AWS
 

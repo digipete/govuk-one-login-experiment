@@ -30,7 +30,7 @@ These are the web pages someone uses in their browser:
 
 - **Start page.** What the service is for, what you'll need, and a **Start now** button.
 - **Your account.** Shows you're signed in, and asks you to prove your identity if you haven't yet.
-- **Application reference.** Before proving their identity, people enter the reference of the application they're part of. When several people are on one application, each person's identity check is grouped under that reference, so the team can see who has confirmed their identity. A person's identity isn't tied to one application: they can prove it before they have a reference, and use the same proven identity for as many applications as they need, without doing it again.
+- **Application reference.** Before proving their identity, people enter the reference of the application they're part of. When several people are on one application, each person's identity check is grouped under that reference, so the team can see who has confirmed their identity. See [how identities and applications fit together](#how-identities-and-applications-fit-together).
 - **Prove your identity.** Explains what happens next (photo ID, the app, online or at a Post Office) before sending you to One Login.
 - **Check your details.** Shows your name, date of birth and address, as confirmed by One Login.
 - **Confirmation.** "You've proved your identity", with a reference number.
@@ -41,6 +41,50 @@ These are the web pages someone uses in their browser:
 The front end never asks for passwords or photo ID itself. Whenever someone needs to sign in or prove who they are, it hands them over to One Login, and they come back when they've finished.
 
 In a real service, these pages could be built by a separate front-end team. The prototype includes a way for a separate front end to plug in (see [FRONTEND-INTEGRATION.md](FRONTEND-INTEGRATION.md)).
+
+## How identities and applications fit together
+
+A proven identity belongs to the **person**, not to an application. One application can have several people on it. One person can use the same proven identity for several applications, or for none yet.
+
+Each time someone proves their identity with One Login, we keep a record of that check: whether it passed, the confirmed name and date of birth, and when.
+
+An example, with made-up people:
+
+```mermaid
+flowchart LR
+    Sam["Sam"] --> C1["✅ Confirmed<br>3 March"]
+    Priya["Priya"] --> C2["✅ Confirmed<br>5 March"]
+    Alex["Alex"] --> C3["✅ Confirmed<br>9 March"]
+    Jo["Jo"] --> C4["❌ Not confirmed<br>12 March"]
+    C1 --> A1["ASN-4821-KQ"]
+    C1 --> A2["ASN-7730-BD"]
+    C2 --> A1
+    C3 -.-> N["No application yet"]
+    C4 --> A2
+```
+
+| Person | Their identity check | Used for | What it shows |
+|---|---|---|---|
+| Sam | Confirmed, 3 March | ASN-4821-KQ, ASN-7730-BD | Proved once, used for two applications |
+| Priya | Confirmed, 5 March | ASN-4821-KQ | On the same application as Sam |
+| Alex | Confirmed, 9 March | No application yet | Can link it to an application later, without proving again |
+| Jo | Not confirmed, 12 March | ASN-7730-BD | Can try again; the application shows they're not confirmed yet |
+
+What the back office sees for each application:
+
+| Application | People on it | Progress |
+|---|---|---|
+| ASN-4821-KQ | Sam (confirmed), Priya (confirmed) | 2 of 2 confirmed |
+| ASN-7730-BD | Sam (confirmed), Jo (not confirmed) | 1 of 2 confirmed |
+
+The rules:
+
+- **Prove once, use many times.** Someone already proven adds another reference and uses the same identity. No need to go through One Login again.
+- **No application is fine.** People can prove their identity before they have a reference, and link it later from their account.
+- **Applications don't change check.** An application stays on the check it was linked to. If someone proves again later, the new check is only used for new applications.
+- **Who sees what.** People see their own details and a count, like "1 of 2 confirmed". Only the back office sees everyone on an application.
+- **Post Office checks.** The result goes to the application the person started from, or to none if they started without one.
+- **Joining an application.** Each person signs in with their own One Login and enters the same reference, or follows a link that fills it in.
 
 ## 2. Behind the scenes: the part in AWS
 

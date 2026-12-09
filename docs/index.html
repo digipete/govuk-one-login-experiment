@@ -101,6 +101,26 @@ footer{border-top:1px solid var(--rule);color:var(--muted);font-size:14px}
 @media(max-width:860px){.strip .wrap,.two{grid-template-columns:minmax(0,1fr);gap:16px}.stagebox{grid-template-columns:minmax(0,1fr);grid-template-areas:"frame" "ctrl" "text";gap:16px}}
 .rlabel{display:none;font:600 15px "Space Grotesk",sans-serif;color:var(--cob);margin-bottom:8px}
 @media(max-width:600px){.screen{padding:18px 16px 22px;min-height:300px}.screen h3{font-size:21px}.stage button{display:none}.rlabel{display:block}.route{gap:4px;margin-bottom:16px}.sum div{grid-template-columns:7em minmax(0,1fr)}.addr{font-size:12px}}
+.ia{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:40px}
+.ia-rows{display:grid;gap:8px}
+.ia-row{display:grid;grid-template-columns:5.5em minmax(0,1fr) minmax(0,.8fr);gap:14px;align-items:center;background:var(--bg);border:1px solid var(--rule);border-radius:8px;padding:12px 14px}
+.ia-who{font:600 17px "Space Grotesk",sans-serif}
+.ia-flow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
+.ia-chk{border-left:6px solid var(--cob);background:var(--zone);padding:5px 10px;font-size:14px;white-space:nowrap;border-radius:0 4px 4px 0}
+.ia-chk b{font-weight:600;margin-right:4px}
+.ia-chk.fail{border-left-color:var(--ol)}
+.ia-arrow{color:var(--muted)}
+.ia-apps{display:flex;flex-wrap:wrap;gap:6px}
+.ia-app{border:1px solid var(--ink);border-radius:4px;padding:3px 8px;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ia-app.none{border-style:dashed;border-color:var(--muted);color:var(--muted)}
+.ia-note{font-size:14px;color:var(--muted);line-height:1.35}
+.ia-rules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px;margin-top:18px}
+.ia-rules div{border-top:1px solid var(--rule);padding:10px 0;font-size:15px}
+.ia-rules b{display:block;font-family:"Space Grotesk",sans-serif;font-weight:600}
+.ia-small{font-size:14px;color:var(--muted)}
+.ia td:first-child{white-space:nowrap}
+@media(max-width:860px){.ia{grid-template-columns:minmax(0,1fr);gap:16px}}
+@media(max-width:600px){.ia-row{grid-template-columns:minmax(0,1fr);gap:6px}.ia-rules{grid-template-columns:minmax(0,1fr)}}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -170,6 +190,59 @@ footer{border-top:1px solid var(--rule);color:var(--muted);font-size:14px}
         <div><h3>No photo ID, or no smartphone</h3><p>One Login offers other routes. Some people prove their identity in person at a Post Office instead; they have 16 days to do it, then return to Assent.</p></div>
         <div><h3>Identity can't be confirmed</h3><p>Assent is told it couldn't be confirmed, with a reason code, instead of receiving identity details. Assent should then explain what to do next and where to get help.</p></div>
         <div><h3>Already signed in elsewhere</h3><p>If you signed in to One Login recently on the same browser, you may go straight back to Assent without entering anything.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="identities-and-applications">
+  <div class="wrap ia">
+    <div>
+      <h2>How identities and applications fit together</h2>
+      <p>Before proving their identity, people can enter the reference of the application they're part of, so everyone's checks for one application are grouped together.</p>
+      <p>A proven identity belongs to the <b>person</b>, not to an application. One application can have several people on it. One person can use the same proven identity for several applications, or for none yet.</p>
+      <p class="ia-small">Each time someone proves their identity with One Login, Assent keeps a record of that check: whether it passed, the confirmed name and date of birth, and when.</p>
+    </div>
+    <div>
+      <p class="ia-small" style="margin-bottom:8px">An example, with made-up people</p>
+      <div class="ia-rows" role="list">
+        <div class="ia-row" role="listitem">
+          <div class="ia-who">Sam</div>
+          <div class="ia-flow"><div class="ia-chk"><b>Confirmed</b> 3 March</div><span class="ia-arrow" aria-hidden="true">→</span><div class="ia-apps"><span class="ia-app">ASN-4821-KQ</span><span class="ia-app">ASN-7730-BD</span></div></div>
+          <div class="ia-note">Proved once, used for two applications</div>
+        </div>
+        <div class="ia-row" role="listitem">
+          <div class="ia-who">Priya</div>
+          <div class="ia-flow"><div class="ia-chk"><b>Confirmed</b> 5 March</div><span class="ia-arrow" aria-hidden="true">→</span><div class="ia-apps"><span class="ia-app">ASN-4821-KQ</span></div></div>
+          <div class="ia-note">On the same application as Sam</div>
+        </div>
+        <div class="ia-row" role="listitem">
+          <div class="ia-who">Alex</div>
+          <div class="ia-flow"><div class="ia-chk"><b>Confirmed</b> 9 March</div><span class="ia-arrow" aria-hidden="true">→</span><div class="ia-apps"><span class="ia-app none">No application yet</span></div></div>
+          <div class="ia-note">Can link it to an application later, without proving again</div>
+        </div>
+        <div class="ia-row" role="listitem">
+          <div class="ia-who">Jo</div>
+          <div class="ia-flow"><div class="ia-chk fail"><b>Not confirmed</b> 12 March</div><span class="ia-arrow" aria-hidden="true">→</span><div class="ia-apps"><span class="ia-app">ASN-7730-BD</span></div></div>
+          <div class="ia-note">Can try again; the application shows they're not confirmed yet</div>
+        </div>
+      </div>
+      <div class="scroll" style="margin-top:18px">
+      <table>
+        <thead><tr><th>Application</th><th>People on it</th><th>Progress</th></tr></thead>
+        <tbody>
+          <tr><td>ASN-4821-KQ</td><td>Sam (confirmed), Priya (confirmed)</td><td>2 of 2 confirmed</td></tr>
+          <tr><td>ASN-7730-BD</td><td>Sam (confirmed), Jo (not confirmed)</td><td>1 of 2 confirmed</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <div class="ia-rules">
+        <div><b>Prove once, use many times</b>Someone already proven adds another reference and uses the same identity. No need to go through One Login again</div>
+        <div><b>No application is fine</b>People can prove their identity before they have a reference, and link it later from their account</div>
+        <div><b>Applications don't change check</b>An application stays on the check it was linked to. If someone proves again later, the new check is only used for new applications</div>
+        <div><b>Who sees what</b>People see their own details and a count, like "1 of 2 confirmed". Only the back office sees everyone on an application</div>
+        <div><b>Post Office checks</b>The result goes to the application the person started from, or to none if they started without one</div>
+        <div><b>Joining an application</b>Each person signs in with their own One Login and enters the same reference, or follows a link that fills it in</div>
       </div>
     </div>
   </div>

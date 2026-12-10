@@ -28,7 +28,8 @@ async function getDidDocument(forceRefresh = false) {
   return doc;
 }
 
-export async function verifyCoreIdentity(jwt, expectedSub) {
+// `asOf`: check a stored credential as at the time it was issued (it expires soon after).
+export async function verifyCoreIdentity(jwt, expectedSub, { asOf } = {}) {
   const { kid, alg } = decodeProtectedHeader(jwt);
   if (alg !== "ES256") throw new Error(`Core identity alg must be ES256, got ${alg}`);
   if (!kid || !kid.includes("#")) throw new Error("Core identity JWT has no DID-style kid");
@@ -53,6 +54,7 @@ export async function verifyCoreIdentity(jwt, expectedSub) {
     algorithms: ["ES256"],
     issuer: config.ivIssuer,
     audience: config.clientId,
+    ...(asOf ? { currentDate: asOf } : {}),
   }); // also enforces exp
   if (payload.sub !== expectedSub) throw new Error("Core identity sub does not match ID token sub");
   return payload;

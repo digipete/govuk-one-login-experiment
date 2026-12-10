@@ -9,6 +9,7 @@ import { getProfile, redeemHandoffCode } from "./users.js";
 import { forCaseworker, getApplication, normaliseReference } from "./applications.js";
 import { forCaseworker as checkForCaseworker, getIdentityCheck } from "./identities.js";
 import { invitationRows } from "./invitations.js";
+import { REDACTABLE, checkCredential, deleteEvidence, getEvidence, logAccess, redact } from "./evidence.js";
 
 function requireIamCaller(req, res, next) {
   if (config.internalAuth === "none") {
@@ -75,6 +76,48 @@ internalApi.get("/v1/identity-checks/:checkId", async (req, res, next) => {
     log("info", "identity check lookup", { caller: req.caller, requestId: req.requestId, found: Boolean(check) });
     if (!check) return res.status(404).json({ error: "not_found" });
     res.set("cache-control", "no-store").json({ identityCheck: checkForCaseworker(check) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Evidence for one check: everything One Login returned, unmasked, for HMLR's systems.
+// Every read is recorded on the record (by the calling AWS identity). Retention is HMLR's:
+// redact parts of it, or delete it (a note that it was deleted is kept, with no personal data).
+const checkIdOk = (id) => /^[0-9a-f-]{36}$/.test(String(id));
+internalApi.get("/v1/identity-checks/:checkId/evidence", async (req, res, next) => {
+  try {
+    const record = checkIdOk(req.params.checkId) ? await getEvidence(req.params.checkId) : undefined;
+    log("info", "evidence lookup", { caller: req.caller, requestId: req.requestId, found: Boolean(record) });
+    if (!record) return res.status(404).json({ error: "not_found" });
+    if (record.deletedAt) return res.status(410).json({ error: "deleted", deletedAt: record.deletedAt });
+    await logAccess(record.checkId, "Fetched through the back-office API", req.caller);
+    const credential = await checkCredential(record);
+    res.set("cache-control", "no-store").json({ evidence: { ...record, credentialSignatureValid: credential.ok } });
+  } catch (err) {
+    next(err);
+  }
+});
+internalApi.post("/v1/identity-checks/:checkId/evidence/redact", async (req, res, next) => {
+  try {
+    const fields = Array.isArray(req.body?.fields) ? req.body.fields.map(String) : [];
+    if (!fields.length || fields.some((f) => !REDACTABLE[f])) {
+      return res.status(400).json({ error: "invalid_request", error_description: `fields must be some of: ${Object.keys(REDACTABLE).join(", ")}` });
+    }
+    const record = checkIdOk(req.params.checkId) ? await redact(req.params.checkId, fields, req.caller) : undefined;
+    log("info", "evidence redacted", { caller: req.caller, requestId: req.requestId, found: Boolean(record), fields });
+    if (!record) return res.status(404).json({ error: "not_found" });
+    res.json({ redactions: record.redactions });
+  } catch (err) {
+    next(err);
+  }
+});
+internalApi.delete("/v1/identity-checks/:checkId/evidence", async (req, res, next) => {
+  try {
+    const deleted = checkIdOk(req.params.checkId) ? await deleteEvidence(req.params.checkId, req.caller) : false;
+    log("info", "evidence deleted", { caller: req.caller, requestId: req.requestId, found: deleted });
+    if (!deleted) return res.status(404).json({ error: "not_found" });
+    res.status(204).end();
   } catch (err) {
     next(err);
   }

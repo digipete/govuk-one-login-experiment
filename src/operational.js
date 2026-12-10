@@ -12,6 +12,9 @@ import {
   INVITE_STATUS, ROLES, createReference, findReference, invitationRows, invite, isValidEmail, recentReferences, resend,
 } from "./invitations.js";
 import { esc, layout } from "./service.js";
+import { decodeJwt, decodeProtectedHeader } from "jose";
+import { checkCredential, getEvidence, logAccess, mask } from "./evidence.js";
+import { getIdentityCheck } from "./identities.js";
 
 const page = (req, title, body) => layout(title, body, req, { area: "operational" });
 const date = (iso, time = false) =>
@@ -178,7 +181,7 @@ export function operationalRoutes() {
            <tbody>${rows
              .map(
                (x) => `<tr data-invite="${esc(x.inviteId)}">
-             <td data-l="Name"><strong>${esc(x.name)}</strong></td>
+             <td data-l="Name"><a href="/operational/references/${esc(ref)}/people/${esc(x.inviteId)}" class="person-link"><strong>${esc(x.name)}</strong></a></td>
              <td data-l="Role">${esc(x.roleText)}</td>
              <td data-l="Email">${esc(x.email)}${
                x.oneLoginEmail ? `<span class="small" style="display:block">Signed in as ${esc(x.oneLoginEmail)}</span>` : ""
@@ -297,6 +300,132 @@ export function operationalRoutes() {
        <a class="btn secondary" href="/operational/references/${esc(ref)}/invite" id="invite-another">Invite someone else</a>`
     );
   }
+
+  // One person's identity check, for caseworkers. Masked by default; full details on request,
+  // and every view of full details is recorded on the evidence record.
+  r.get("/operational/references/:ref/people/:inviteId", async (req, res, next) => {
+    try {
+      const { ref, app } = await findReference(req.params.ref);
+      const row = app ? invitationRows(app).find((x) => x.inviteId === req.params.inviteId) : undefined;
+      if (!row) return res.redirect(app ? `/operational/references/${ref}` : "/operational");
+      const full = req.query.full === "1";
+      const check = row.identityCheckId ? await getIdentityCheck(row.identityCheckId) : undefined;
+      let evidence = check ? await getEvidence(check.checkId) : undefined;
+      if (full && evidence && !evidence.deletedAt) {
+        await logAccess(check.checkId, `Full details viewed for ${ref}`);
+        evidence = await getEvidence(check.checkId);
+        log("info", "evidence viewed", { requestId: req.requestId, reference: ref, checkId: check.checkId });
+      }
+      const fmt = (iso, time = true) => (iso ? date(iso, time) : "");
+      const rowsHtml = (rows) =>
+        `<table class="summary"><tbody>${rows
+          .filter(Boolean)
+          .map(([k, v, id]) => `<tr><th scope="row">${esc(k)}</th><td${id ? ` id="${id}"` : ""}>${v}</td></tr>`)
+          .join("")}</tbody></table>`;
+
+      const request = rowsHtml([
+        ["Name (as invited)", esc(row.name)],
+        ["Role", esc(row.roleText)],
+        ["Invited at", esc(row.email)],
+        row.oneLoginEmail && [
+          "Signed in to One Login as",
+          `${esc(row.oneLoginEmail)}${row.emailMismatch ? `<span class="flag email-mismatch">Different from the invited email. Check this is the right person.</span>` : ""}`,
+        ],
+        ["Status", statusTag(row.status)],
+        ["Invitation sent", esc(fmt(row.sentAt))],
+        row.openedAt && ["Invitation opened", esc(fmt(row.openedAt))],
+        row.verifiedAt && ["Identity confirmed", esc(fmt(row.verifiedAt))],
+      ]);
+
+      let result;
+      if (!check) {
+        result = row.returnCodes?.length
+          ? `<p>One Login could not confirm this person's identity.</p>${rowsHtml([["Return codes", esc(row.returnCodes.map((c) => c.code ?? c).join(", "))]])}`
+          : `<p id="no-result">No identity check result has been received yet.</p>`;
+      } else if (!evidence) {
+        result = `<p id="no-evidence">This check was completed before details were kept, so only the summary is available.</p>${rowsHtml([
+          ["Outcome", statusTag(row.status)],
+          ["Verified name", esc(check.name ?? "")],
+          ["Level of confidence", esc(check.levelOfConfidence ?? "")],
+        ])}`;
+      } else if (evidence.deletedAt) {
+        result = `<p id="evidence-deleted">The details of this check were deleted on ${esc(fmt(evidence.deletedAt))} (${esc(evidence.deletedBy)}).</p>`;
+      } else {
+        const id = evidence.identity;
+        const [current, ...previous] = id.names;
+        const doc = evidence.passport?.[0]
+          ? { label: "UK passport", number: evidence.passport[0].documentNumber, rows: [["Expiry date", evidence.passport[0].expiryDate], ["Issuing country", evidence.passport[0].icaoIssuerCode]] }
+          : evidence.drivingPermit?.[0]
+          ? { label: "UK photocard driving licence", number: evidence.drivingPermit[0].personalNumber, rows: [["Issue date", evidence.drivingPermit[0].issueDate], ["Expiry date", evidence.drivingPermit[0].expiryDate], ["Issued by", evidence.drivingPermit[0].issuedBy]] }
+          : null;
+        const addr = (a) => [a.subBuildingName, a.buildingName, [a.buildingNumber, a.streetName].filter(Boolean).join(" "), a.addressLocality, a.postalCode].filter(Boolean).join(", ");
+        const addresses = evidence.addresses ?? [];
+        const credential = await checkCredential(evidence);
+        result = `${rowsHtml([
+          ["Outcome", statusTag(row.status)],
+          ["Level of confidence", `<strong>${esc(id.vot ?? "")}</strong>${id.vot === "P2" ? " (medium confidence)" : ""}`, "vot"],
+          ["Verified name", esc(current?.name ?? ""), "verified-name"],
+          previous.length && ["Previous names", previous.map((n) => `${esc(n.name)}${n.validUntil ? ` <span class="small">(until ${esc(n.validUntil)})</span>` : ""}`).join("<br>")],
+          ["Date of birth", esc(id.birthDates.join(", ")), "verified-dob"],
+          [
+            "Photo ID used",
+            doc
+              ? `${esc(doc.label)}<br><span id="document-number">Number ${esc(full ? doc.number : mask(doc.number))}</span>${doc.rows.map(([k, v]) => `<br><span class="small">${esc(k)}: ${esc(v ?? "not returned")}</span>`).join("")}`
+              : evidence.redactions?.some((x) => x.fields.includes("documents"))
+              ? "Removed (redacted)"
+              : "Not returned (the document details claim wasn't requested, or another route was used)",
+          ],
+          [
+            "Address",
+            addresses.length
+              ? addresses
+                  .map((a) => `${esc(full ? addr(a) : `${a.addressLocality ?? ""} ${a.postalCode ?? ""}`.trim())}${full && a.uprn ? `<br><span class="small">UPRN ${esc(a.uprn)}</span>` : ""}<span class="small" style="display:block">${a.validUntil ? `Previous address, until ${esc(a.validUntil)}` : `Current address${a.validFrom ? `, from ${esc(a.validFrom)}` : ""}`}</span>`)
+                  .join("")
+              : "Not returned",
+          ],
+          [
+            "Route",
+            `${evidence.route.postOffice ? "Finished at a Post Office" : "Online or with the app"}<span class="small" style="display:block">Inferred by Assent. One Login doesn't say which route was used.</span>`,
+          ],
+          ["Credential signature", credential.ok ? `<strong class="status done" id="signature">Valid</strong> <span class="small">signed by One Login, not altered</span>` : `<strong class="status bad" id="signature">Could not be checked</strong> <span class="small">${esc(credential.reason)}</span>`],
+          ["Checked by One Login", esc(fmt(id.issuedAt))],
+          check.usedFor?.length > 1 && ["Also used for", esc(check.usedFor.filter((x) => x !== ref).join(", "))],
+        ])}
+        ${
+          full
+            ? `<details id="raw-credential"><summary>Raw credential (for technical checks)</summary><div class="inner">
+                 ${evidence.coreIdentityJWT ? `<p>Decoded signed credential (<code>coreIdentityJWT</code>):</p><pre>${esc(JSON.stringify({ header: decodeProtectedHeader(evidence.coreIdentityJWT), payload: decodeJwt(evidence.coreIdentityJWT) }, null, 2))}</pre>` : "<p>The signed credential has been removed.</p>"}
+                 <p>Other details returned by One Login:</p><pre>${esc(JSON.stringify({ address: evidence.addresses, passport: evidence.passport, drivingPermit: evidence.drivingPermit }, null, 2))}</pre></div></details>
+               <p><a href="?">Hide full details</a></p>`
+            : `<p><a class="btn secondary" href="?full=1" id="view-full">View full details</a><br><span class="small">Shows document numbers, full addresses and the raw credential. Each view is recorded.</span></p>`
+        }
+        <div class="inset"><strong>Not shared by GOV.UK One Login:</strong> evidence scores (GPG 45 strength, validity, verification and activity), contra-indicators (fraud signals) and which route the person used. One Login acts on these itself, and returns a return code instead of an identity if the check fails.</div>
+        <h2>Keeping this information</h2>
+        ${rowsHtml([
+          ["Collected", esc(fmt(evidence.collectedAt))],
+          ["Review by", `${esc(evidence.reviewBy)}<span class="small" style="display:block">${esc(evidence.reviewByNote)}</span>`, "review-by"],
+          evidence.redactions?.length && ["Removed", evidence.redactions.map((x) => `${esc(x.fields.join(", "))} on ${esc(fmt(x.at))}`).join("<br>")],
+          ["Full details viewed", evidence.accessLog?.length ? `<span id="access-count">${evidence.accessLog.length}</span> time${evidence.accessLog.length === 1 ? "" : "s"}, last on ${esc(fmt(evidence.accessLog.at(-1).at))}` : `<span id="access-count">0</span> times`],
+        ])}
+        <p class="small">HMLR's systems can fetch, redact or delete this record through the back-office API. Nothing is deleted automatically.</p>`;
+      }
+
+      res.set("cache-control", "no-store").send(
+        page(
+          req,
+          `Identity check for ${row.name}`,
+          `<span class="caption">Application ${esc(ref)}</span>
+           <h1>Identity check for ${esc(row.name)}</h1>
+           ${row.emailMismatch ? `<div class="warning"><i aria-hidden="true">!</i><span>This person signed in to One Login with a different email address from the one they were invited at.</span></div>` : ""}
+           <h2>Request</h2>${request}
+           <h2>What GOV.UK One Login returned</h2>${result}
+           <p><a href="/operational/references/${esc(ref)}">Back to ${esc(ref)}</a></p>`
+        )
+      );
+    } catch (err) {
+      next(err);
+    }
+  });
 
   return r;
 }

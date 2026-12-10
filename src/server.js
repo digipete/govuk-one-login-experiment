@@ -11,6 +11,7 @@ import { log, metric, requestLogger } from "./log.js";
 import { addApplicationToProfile, issueHandoffCode, linkUser, saveProfile } from "./users.js";
 import { confirmedParty, recordParty } from "./applications.js";
 import { recordIdentityCheck } from "./identities.js";
+import { recordEvidence } from "./evidence.js";
 import { claim } from "./invitations.js";
 import { operationalRoutes } from "./operational.js";
 import { internalApi } from "./internal-api.js";
@@ -207,6 +208,7 @@ app.get(paths.callback, async (req, res, next) => {
     const linked = await linkUser(idClaims.sub);
 
     let identity;
+    let core;
     let returnCodes;
     let identityMissing = false;
     if (pending.journey === "identity") {
@@ -216,7 +218,7 @@ app.get(paths.callback, async (req, res, next) => {
         returnCodes = codes;
         metric("IdentityNotProven", 1, { requestId: req.requestId });
       } else if (userinfo[CLAIMS.coreIdentity]) {
-        const core = await verifyCoreIdentity(userinfo[CLAIMS.coreIdentity], idClaims.sub);
+        core = await verifyCoreIdentity(userinfo[CLAIMS.coreIdentity], idClaims.sub);
         identity = {
           vot: core.vot,
           vc: core.vc,
@@ -237,6 +239,14 @@ app.get(paths.callback, async (req, res, next) => {
     // application, or for none yet; the same confirmed check can be linked to other applications later.
     const identityCheck =
       pending.journey === "identity" ? await recordIdentityCheck(linked.userId, { identity, returnCodes }) : undefined;
+    // Keep what One Login returned for a confirmed check, for caseworkers and HMLR retention.
+    if (identity && identityCheck) {
+      await recordEvidence({
+        checkId: identityCheck.checkId, userId: linked.userId, sub: idClaims.sub,
+        coreIdentityJWT: userinfo[CLAIMS.coreIdentity], core, userinfo, inPersonReturn: pending.inPersonReturn,
+        claimNames: { address: CLAIMS.address, passport: claimUri("passport"), drivingPermit: claimUri("drivingPermit") },
+      });
+    }
     const profile = await saveProfile(linked.userId, {
       idClaims, userinfo, identity, identityCheck: identity ? identityCheck : undefined,
     });

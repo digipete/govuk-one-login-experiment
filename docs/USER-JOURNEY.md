@@ -66,8 +66,16 @@ flowchart LR
 | `/operational/references/{ref}/invite` | Name, email and role (executor, administrator, beneficiary, attorney, person lodging the application, other). The same email can't be invited twice to one reference |
 | *Invitation sent* | A **preview of the email** the person would receive, with their working personal link. No email is actually sent |
 | `/operational/find?reference=` | Goes to the reference, or says it wasn't found |
+| `/operational/references/{ref}/people/{id}` | Click a person's name. **What GOV.UK One Login returned**: outcome or return code, level of confidence (P2), verified name and date of birth, the photo ID used (number masked), address (town and postcode only), route, whether the signed credential is still valid, and other applications the same check is used for. **View full details** shows the document number, full address and the raw credential, and each view is recorded. **Keeping this information** shows when it was collected, a review-by date, any removals and how many times full details were viewed |
 
 Statuses for each person: *Invitation sent*, *Invitation opened*, *Signed in*, *Identity check started*, *Identity confirmed*, *Identity not confirmed*, *Did not finish*, *Identity details not received*.
+
+### What's kept from each identity check
+
+When someone's identity is confirmed, Assent keeps an **evidence record** for that check: the signed credential exactly as One Login sent it (so it can be re-verified later), plus the name, date of birth, address and photo ID details read from it. HMLR can apply its own retention rules to it through the back-office API: fetch it, remove the addresses, documents or raw credential, or delete it. Nothing is deleted automatically. The review-by date (6 years after collection) is a placeholder until HMLR's retention schedule sets it.
+
+- **Photo ID details only come back if asked for.** One Login returns passport or driving licence details only when the `passport` and `drivingPermit` claims are switched on for **assent** in One Login's admin tool *and* ticked in **Journey settings**. By default Assent asks for the core identity, the address and the return code, so the photo ID row says it wasn't requested.
+- **What One Login doesn't share.** Evidence scores (GPG 45 strength, validity, verification and activity), contra-indicators (fraud signals) and which route the person took. One Login acts on these itself. Assent infers *Post Office* when the result came back from an in-person check.
 
 ### How the links work
 

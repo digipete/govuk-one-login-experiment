@@ -21,12 +21,19 @@ const simConfig = async (body) => {
 // References for this run, created on the operational screens.
 const REF = `T-${randomUUID().slice(0, 8)}`.toUpperCase();
 const SIM_EMAIL = "test@example.com"; // the email address the simulator signs everyone in with
-const internal = async (path) => {
-  const res = await fetch(`${BASE}/internal/v1${path}`, {
-    headers: creds.httpCredentials
-      ? { authorization: `Basic ${Buffer.from(`${creds.httpCredentials.username}:${creds.httpCredentials.password}`).toString("base64")}` }
-      : {},
+const internalRaw = (path, { method = "GET", body } = {}) =>
+  fetch(`${BASE}/internal/v1${path}`, {
+    method,
+    headers: {
+      ...(body ? { "content-type": "application/json" } : {}),
+      ...(creds.httpCredentials
+        ? { authorization: `Basic ${Buffer.from(`${creds.httpCredentials.username}:${creds.httpCredentials.password}`).toString("base64")}` }
+        : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
   });
+const internal = async (path, options) => {
+  const res = await internalRaw(path, options);
   if (!res.ok) throw new Error(`internal ${path} returned ${res.status}`);
   return res.json();
 };
@@ -43,6 +50,7 @@ const step = async (name, fn) => {
   if (shots) await page.screenshot({ path: `${shots}/${name.replace(/\W+/g, "-")}.png`, fullPage: true });
 };
 const h1 = () => page.textContent("h1");
+const expectOn = (p, selector) => p.waitForSelector(selector, { timeout: 10000 });
 const expectH1 = async (text) => {
   const got = (await h1()).trim();
   if (!got.includes(text)) throw new Error(`Expected heading "${text}", got "${got}"`);
@@ -226,12 +234,14 @@ try {
     await page.goto(`${BASE}/settings`);
     await page.check("#identity-1"); // single request
     await page.check("#pkce");
+    await page.check('input[name="claims"][value="passport"]'); // document details, for caseworkers
     await page.click("#save-settings");
     await page.waitForSelector("#saved");
     const preview = await page.textContent("#preview");
     if (!preview.includes("Cl.Cm.P2") || !preview.includes("S256")) throw new Error(`Unexpected preview: ${preview}`);
   });
   await step("invitation in same-request mode goes straight through sign in and identity", async () => {
+    await simConfig({ responseConfiguration: { passportDetails: [{ documentNumber: "321654987", icaoIssuerCode: "GBR", expiryDate: "2030-01-01" }] } });
     const ref = await createReference(`${REF}-S`);
     const link = await inviteTo(ref, "Alex Example", SIM_EMAIL);
     await acceptInvite(link);
@@ -239,6 +249,18 @@ try {
     if ((await page.textContent("#application-ref")).trim() !== ref) throw new Error("Reference lost in same-request mode");
     const panel = await page.textContent("#tester-panel");
     if (!panel.includes("code_challenge_method")) throw new Error("PKCE not shown as sent");
+    await page.click("#confirm-details");
+    await page.waitForSelector("#confirmation");
+    // Caseworker: passport number masked until full details are asked for.
+    await ops.goto(`${BASE}/operational/references/${ref}`);
+    await ops.click(".person-link");
+    const masked = (await ops.textContent("#document-number")).trim();
+    if (!/•+\w{4}$/.test(masked)) throw new Error(`Passport number not masked: ${masked}`);
+    await ops.click("#view-full");
+    const shown = (await ops.textContent("#document-number")).trim();
+    if (shown.includes("•")) throw new Error("Full details still masked");
+    console.log(`     passport: ${masked} (masked), full on request`);
+    await simConfig({ responseConfiguration: { passportDetails: null } });
     await page.click("#sign-out");
     await page.waitForSelector("#signed-out", { timeout: 10000 });
   });
@@ -285,6 +307,37 @@ try {
     const t = await checksTable(REF);
     if ((await ops.textContent("#confirmed-count")).trim() !== "2 of 2") throw new Error(`Count: ${t}`);
     if (!(await ops.$(".email-mismatch"))) throw new Error("Different email not flagged");
+  });
+  await step("caseworker sees what One Login returned for a person, masked by default", async () => {
+    await ops.goto(`${BASE}/operational/references/${REF}`);
+    await ops.click(".person-link"); // Kim, the first person invited
+    await expectOn(ops, "#verified-name");
+    if (!(await ops.textContent("#vot")).includes("P2")) throw new Error("Level of confidence missing");
+    if ((await ops.textContent("#signature")).trim() !== "Valid") throw new Error(`Signature: ${await ops.textContent("#signature")}`);
+    if (!(await ops.$("#review-by"))) throw new Error("No review-by date");
+    if ((await ops.textContent("#access-count")).trim() !== "0") throw new Error("Access counted without a view");
+    if (await ops.$("#raw-credential")) throw new Error("Raw credential shown without asking");
+  });
+  await step("viewing full details is recorded, with the raw credential", async () => {
+    await ops.click("#view-full");
+    await ops.waitForSelector("#raw-credential", { state: "attached" });
+    if ((await ops.textContent("#access-count")).trim() !== "1") throw new Error("Full view not recorded");
+  });
+  await step("back office API: fetch, redact and delete the evidence", async () => {
+    const { application } = await internal(`/applications/${REF}`);
+    const kim = application.invitations.find((i) => i.name === "Kim Example");
+    const { evidence } = await internal(`/identity-checks/${kim.identityCheckId}/evidence`);
+    if (!evidence.coreIdentityJWT || !evidence.credentialSignatureValid) throw new Error("Signed credential not kept or not valid");
+    if (!evidence.identity.names.length || !evidence.identity.birthDates.length) throw new Error("Name or date of birth missing");
+    const bad = await internalRaw(`/identity-checks/${kim.identityCheckId}/evidence/redact`, { method: "POST", body: { fields: ["everything"] } });
+    if (bad.status !== 400) throw new Error(`Bad redaction accepted: ${bad.status}`);
+    const { redactions } = await internal(`/identity-checks/${kim.identityCheckId}/evidence/redact`, { method: "POST", body: { fields: ["addresses"] } });
+    if (redactions[0].fields[0] !== "addresses") throw new Error("Redaction not recorded");
+    if ((await internal(`/identity-checks/${kim.identityCheckId}/evidence`)).evidence.addresses !== null) throw new Error("Address not removed");
+    if ((await internalRaw(`/identity-checks/${kim.identityCheckId}/evidence`, { method: "DELETE" })).status !== 204) throw new Error("Delete failed");
+    if ((await internalRaw(`/identity-checks/${kim.identityCheckId}/evidence`)).status !== 410) throw new Error("Deleted evidence still served");
+    await ops.goto(`${BASE}/operational/references/${REF}/people/${kim.inviteId}`);
+    await ops.waitForSelector("#evidence-deleted");
   });
   await step("back office API sees both people's identity checks and invitations", async () => {
     const { application } = await internal(`/applications/${REF}`);

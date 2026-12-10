@@ -131,6 +131,79 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /identity-checks/{checkId}/evidence:
+    parameters:
+      - name: checkId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getEvidence
+      summary: What One Login returned for an identity check
+      description: >
+        The evidence record kept when the check was confirmed, including the signed coreIdentityJWT
+        exactly as received. The signature is checked again on every fetch (as at the time it was
+        issued). Each fetch is added to the record's access log.
+      responses:
+        "200":
+          description: Found
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [evidence]
+                properties:
+                  evidence: { $ref: "#/components/schemas/Evidence" }
+        "404": { description: No evidence for this check, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "410": { description: Evidence was deleted, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    delete:
+      operationId: deleteEvidence
+      summary: Delete the evidence record (keeps a tombstone saying when and by whom)
+      responses:
+        "204": { description: Deleted }
+        "404": { description: No evidence for this check, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /identity-checks/{checkId}/evidence/redact:
+    parameters:
+      - name: checkId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: redactEvidence
+      summary: Remove parts of the evidence record
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fields]
+              properties:
+                fields:
+                  type: array
+                  minItems: 1
+                  items: { type: string, enum: [documents, addresses, credential] }
+      responses:
+        "200":
+          description: Redacted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  redactions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        fields: { type: array, items: { type: string } }
+                        at: { type: string, format: date-time }
+                        by: { type: string }
+        "400": { description: Unknown field, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: No evidence for this check, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
 components:
   securitySchemes:
     sigv4:
@@ -236,6 +309,46 @@ components:
           type: array
           description: Application references that rely on this check (empty if none)
           items: { type: string }
+    Evidence:
+      type: object
+      description: >
+        What One Login returned for one confirmed identity check. One Login does not return GPG 45
+        scores, contra-indicators or the route taken, so none are here. Fields removed by a
+        redaction are null.
+      properties:
+        checkId: { type: string, format: uuid }
+        collectedAt: { type: string, format: date-time }
+        reviewBy: { type: string, format: date, description: "Placeholder: 6 years after collection, not enforced" }
+        reviewByNote: { type: string }
+        sub: { type: string, description: One Login subject identifier }
+        coreIdentityJWT: { type: [string, "null"], description: The signed credential exactly as received }
+        credentialSignatureValid: { type: boolean }
+        identity:
+          type: object
+          properties:
+            vot: { type: string, example: P2 }
+            vtm: { type: string }
+            iss: { type: string }
+            issuedAt: { type: string, format: date-time }
+            names:
+              type: array
+              items:
+                type: object
+                properties:
+                  name: { type: string }
+                  validFrom: { type: [string, "null"] }
+                  validUntil: { type: [string, "null"] }
+            birthDates: { type: array, items: { type: string, format: date } }
+        addresses: { type: [array, "null"], items: { type: object }, description: The address claim, if requested }
+        passport: { type: [array, "null"], items: { type: object }, description: "documentNumber, expiryDate, icaoIssuerCode; only if the passport claim was requested" }
+        drivingPermit: { type: [array, "null"], items: { type: object }, description: "personalNumber, expiryDate, issueDate, issuedBy; only if the drivingPermit claim was requested" }
+        route:
+          type: object
+          properties:
+            postOffice: { type: boolean, description: Inferred from an in-person return }
+            document: { type: [string, "null"], enum: [passport, drivingPermit, null] }
+        redactions: { type: array, items: { type: object } }
+        accessLog: { type: array, items: { type: object }, description: "Most recent 200 views and fetches: at, what, by" }
     Party:
       type: object
       required: [userId, status]

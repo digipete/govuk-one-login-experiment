@@ -31,7 +31,7 @@ These are the web pages someone uses in their browser:
 - **Start page.** What the service is for, what you'll need, and a **Start now** button.
 - **Your account.** Shows you're signed in, and asks you to prove your identity if you haven't yet.
 - **Invitations.** Staff invite each person on an application by email. Each person gets their own link, which already knows the application's reference, so they never have to type it. See [how identities and applications fit together](#how-identities-and-applications-fit-together).
-- **Operational screens** (for staff). Add a new reference, invite people to prove their identity, and find a reference to see who has confirmed their identity and who hasn't. In the prototype, the invitation email is shown on screen rather than sent.
+- **Operational screens** (for staff). Add a new reference, invite people to prove their identity, and find a reference to see who has confirmed their identity and who hasn't. In the prototype, the invitation email is shown on screen rather than sent. Click a person to see **what One Login returned** for them: level of confidence, verified name, date of birth, address and photo ID, masked until a caseworker asks for full details (which is recorded).
 - **Prove your identity.** Explains what happens next (photo ID, the app, online or at a Post Office) before sending you to One Login.
 - **Check your details.** Shows your name, date of birth and address, as confirmed by One Login.
 - **Confirmation.** "You've proved your identity", with a reference number.
@@ -117,7 +117,9 @@ One Login does all the hard, sensitive work. We don't build any of this ourselve
 
 What this means for us:
 
-- We never see or store anyone's passport, driving licence, photos or passwords.
+- We never see anyone's photos or passwords. We only get a passport or driving licence *number* (and expiry date) if we ask for it, and we keep it in the evidence record for that check.
+- We keep an **evidence record** for every confirmed identity check, including the signed credential One Login sent, so HMLR can run its own retention rules on it (fetch, redact or delete through the back-office API).
+- One Login doesn't tell us GPG 45 evidence scores, fraud signals (contra-indicators) or which route someone took to prove their identity.
 - A person can use the same GOV.UK One Login across many government services.
 - If One Login is unavailable, people can't sign in to our service either.
 

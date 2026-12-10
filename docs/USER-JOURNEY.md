@@ -147,7 +147,7 @@ These steps use the real One Login **integration** environment, so you go throug
 | What | Who | How |
 |---|---|---|
 | **Test identities** (test user data, including security question answers) and **return code guidance** | GOV.UK One Login onboarding team | Email [govuk-one-login@digital.cabinet-office.gov.uk](mailto:govuk-one-login@digital.cabinet-office.gov.uk?subject=Request%20for%20GOV.UK%20One%20Login%20test%20user%20details%20and%20return%20code%20guidance) with assent's client ID (`Gvm_BfObaUztxJi4DaPnjYtm1Fg`) |
-| **Identity proving switched on** for assent | You | Admin tool → assent → *Prove user's identities*. The `coreIdentityJWT`, `address` and `returnCode` claims must be allowed |
+| **Identity proving switched on** for assent | You | Admin tool → assent → *Prove user's identities*. The `coreIdentityJWT`, `address` and `returnCode` claims must be allowed. Add `passport` and `drivingPermit` too (and tick them in Journey settings) if you want caseworkers to see which photo ID was used |
 | **Landing page URL** (for the Post Office journey) | You | Admin tool → assent → *Landing page URL* → `https://<your host>/return` (or `http://localhost:8080/return` locally) |
 | An email address you can read | Each tester | One Login emails a 6-digit code. Gmail users can add `+1`, `+2`… for extra accounts, for example `you+1@gmail.com` |
 
@@ -189,4 +189,4 @@ You can't run the real in-person journey in integration. One Login provides the 
 
 ## Automated tests
 
-`npm run test:journey` (simulator) walks every page above. It uses the simulator's `/config` to play a brand-new user, a failed check (`returnCode` `C`), a cancelled journey, an expired session and an in-person return. It runs in CI on every pull request and push to `main`.
+`npm run test:journey` (simulator) walks every page above, including the operational screens. It uses the simulator's `/config` to play a brand-new user, a failed check (`returnCode` `C`), a cancelled journey, an expired session and an in-person return. It also covers invitations (personal links, a link used by a second account, resend, a different sign-in email), one identity check shared by two applications, and the caseworker evidence page: masked by default, full views recorded, a passport number, and fetching, redacting and deleting through the back-office API. It runs in CI on every pull request and push to `main`.

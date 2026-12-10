@@ -1,12 +1,14 @@
 # GOV.UK One Login experiment
 
-A minimal, readable relying party (Node 22, Express, `openid-client` v6, `jose`) that integrates with GOV.UK One Login. It covers sign-in (`Cl.Cm`), identity proving (`Cl.Cm.P2`) with core identity JWT validation, and logout. It runs locally against the official One Login simulator and switchess to the integration environment by changing one env file.
+A minimal, readable relying party (Node 22, Express, `openid-client` v6, `jose`) that integrates with GOV.UK One Login. It covers sign-in (`Cl.Cm`), identity proving (`Cl.Cm.P2`) with core identity JWT validation, and logout. It runs locally against the official One Login simulator and switches to the integration environment by changing one env file.
 
 **New to this? Start here:** [How it works, in plain English](docs/HOW-IT-WORKS.md) (also as a [team page](https://claude.ai/artifact/Tw9XE8JNxpGS7iotRHZBig), visible once it is shared with you) explains what each part does (the pages people see, the part in AWS, and what GOV.UK One Login does for us), with no technical detail.
 
 **Read the guide first:** the [team page](https://claude.ai/artifact/Bp7sX7cp2DqQZqChCaps7w) (private until shared with you; ask the owner for access) or the same content in [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md). It has the step-by-step guide, the decisions you need to make, and who we depend on.
 
 **Try it as a user:** the app's home page is a user-facing service (start page → sign in → prove identity → check details → confirmation, plus the error pages). [docs/USER-JOURNEY.md](docs/USER-JOURNEY.md) explains how to test it with One Login's test identities. **Journey settings** (`/settings`) changes what the app asks One Login for (scopes, auth level, identity, claims, language, PKCE, token algorithm), so you can try assent's admin-tool configuration out. The developer view with raw claims is at `/developer`.
+
+**Staff side:** the **operational screens** (`/operational`) let staff add an application reference, invite each person on it by email (each gets a personal link that already knows the reference), find a reference and see who has confirmed their identity. Click a person to see **what GOV.UK One Login returned** for them, masked until a caseworker asks for full details. Every confirmed check keeps an **evidence record**, including the signed credential, which HMLR's systems can fetch, redact or delete through the back-office API. See [docs/USER-JOURNEY.md](docs/USER-JOURNEY.md#applications-and-invitations).
 
 **See the user's journey:** the [plain-English walkthrough](https://digipete.github.io/govuk-one-login-experiment/) of signing in and proving your identity, screen by screen. It's published from [`docs/index.html`](docs/index.html) with GitHub Pages.
 
@@ -24,7 +26,8 @@ Tests (both servers running):
 
 ```bash
 npm run test:e2e        # developer view: sign in -> prove identity -> sign out, in headless Chromium
-npm run test:journey    # user-facing pages: happy path, return code, cancel, timeout, in-person return
+npm run test:journey    # user-facing pages and operational screens: invitations, happy path, return code,
+                        # cancel, timeout, in-person return, shared identity checks, caseworker evidence
 npm run test:security   # injects 13 bad-token scenarios via the simulator; all must be rejected
 npm run test:handoff    # front-end contract: return_to, single-use code, internal API
 ```
@@ -65,8 +68,12 @@ AWS_PROFILE=newacct bash scripts/aws/teardown.sh all  # remove everything
 |---|---|
 | `src/onelogin.js` | Discovery, authorize URL (vtr/claims), token exchange, ID token + `vot` validation, userinfo, logout URL |
 | `src/identity.js` | `coreIdentityJWT` validation via the DID document |
-| `src/server.js` | Routes, session handling, front-end `return_to`/`state`, health check |
-| `src/users.js`, `src/internal-api.js` | `sub` to internal user ID mapping, single-use handoff codes, IAM-protected API for the front end |
+| `src/server.js` | Routes, session handling, the One Login callback, front-end `return_to`/`state`, health check |
+| `src/service.js`, `src/settings.js` | User-facing pages and invitation landing pages; Journey settings (what we ask One Login for) |
+| `src/operational.js`, `src/invitations.js` | Operational screens for staff; references, invitations and personal links |
+| `src/applications.js`, `src/identities.js` | Applications and who is on them; identity checks as their own records, shared across applications |
+| `src/evidence.js` | What One Login returned for each confirmed check, kept for retention: masking, access log, redact, delete |
+| `src/users.js`, `src/internal-api.js` | `sub` to internal user ID mapping, single-use handoff codes, IAM-protected back-office API (users, applications, identity checks, evidence) |
 | `src/store.js`, `src/log.js` | DynamoDB/in-memory store and session store; JSON logs and CloudWatch metrics |
 | `infra/` | Terraform: `bootstrap/` (once per account), `service/` (per environment), `envs/*.tfvars`, simulator image |
 | `.github/workflows/` | CI (tests on every PR), deploy (main to dev, manual to integration), destroy |

@@ -232,7 +232,7 @@ Run it yourself with `npm run test:security`.
    ```
    It should end with *All checks passed*. It also prints an `/authorize` link: open it in your browser. A GOV.UK One Login sign-in page means the client ID, redirect URL and scopes are accepted.
 7. **Sign in for real:** `npm run dev:int`, open <http://localhost:8080>, and select *Sign in*. The first time, create a GOV.UK One Login test account with an email you can read (Gmail `+1` aliases work). For automated tests, choose the authenticator app and keep its TOTP secret; see [`onboarding-examples/tools/totp`](https://github.com/govuk-one-login/onboarding-examples/tree/main/tools/totp).
-8. **Identity journey:** set *Prove user's identities* to **Yes** on assent and add the `coreIdentityJWT`, `returnCode` and `address` claims, then use *Prove identity* in the app.
+8. **Identity journey:** set *Prove user's identities* to **Yes** on assent and add the `coreIdentityJWT`, `returnCode` and `address` claims, then use *Prove identity* in the app. To show caseworkers which photo ID was used (document number, expiry), also add the `passport` and `drivingPermit` claims on assent and tick them in **Journey settings**.
 
 > [!IMPORTANT]
 > You can't complete a P2 identity journey in integration without **fictional test identities and their KBV answers**. Email govuk-one-login@digital.cabinet-office.gov.uk early.

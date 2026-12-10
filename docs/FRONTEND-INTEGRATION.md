@@ -52,6 +52,13 @@ Gateway with `403` before they reach the app.
 |---|---|
 | `POST /handoff/redeem` with body `{"code":"…"}` | `200 {"user": User}`. `400 {"error":"invalid_grant"}` if the code is unknown, already used or older than **60 s** |
 | `GET /users/{userId}` | `200 {"user": User}`, or `404` |
+| `GET /applications/{reference}` | `200 {"application": …}`: the people on it, their invitations and statuses, and which identity check each relies on. `404` if unknown |
+| `GET /identity-checks/{checkId}` | `200 {"identityCheck": …}`: outcome, confirmed name and date of birth, and the applications it's used for. `404` if unknown |
+| `GET /identity-checks/{checkId}/evidence` | `200 {"evidence": Evidence}`: what One Login returned, including the signed `coreIdentityJWT` (its signature is checked again on each fetch). Each fetch is logged on the record. `404` if none, `410` if deleted |
+| `POST /identity-checks/{checkId}/evidence/redact` with body `{"fields":["documents"\|"addresses"\|"credential"]}` | `200 {"redactions": […]}`. `400` for an unknown field |
+| `DELETE /identity-checks/{checkId}/evidence` | `204`. Leaves a record of when it was deleted and by whom |
+
+The evidence calls are for HMLR's retention policy: nothing is deleted automatically. Each evidence record has a placeholder `reviewBy` date (6 years after collection) that nothing enforces yet. One Login doesn't return GPG 45 scores, contra-indicators or the route taken, so the record can't include them.
 
 The `User` object:
 
@@ -64,6 +71,8 @@ The `User` object:
   "phoneNumberVerified": true,
   "authLevel": "Cl.Cm",
   "identity": null,
+  "identityChecks": [],
+  "applications": [],
   "firstSeen": "2026-12-02T16:30:01.000Z",
   "lastSignInAt": "2026-12-02T16:30:01.000Z"
 }
@@ -72,8 +81,10 @@ The `User` object:
 After a successful identity journey, `identity` is filled in:
 
 ```json
-{ "vot": "P2", "vc": { "credentialSubject": { "name": [...], "birthDate": [...] } }, "address": [...], "verifiedAt": "..." }
+{ "vot": "P2", "vc": { "credentialSubject": { "name": [...], "birthDate": [...] } }, "address": [...], "checkId": "...", "verifiedAt": "..." }
 ```
+
+`identity.checkId` is the identity check it came from; `identityChecks` lists every check the person has done, and `applications` the references they're on.
 
 - **Key your users on `userId`.** It's stable per person. Never use email: users can change it.
 - `identity` survives later low-assurance sign-ins until a new identity journey replaces it.

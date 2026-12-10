@@ -112,6 +112,8 @@ The next normal deploy moves the alias forward again.
 |---|---|---|
 | Rotate the RP signing key | `terraform -chdir=infra/service apply -replace=tls_private_key.rp …`, run via `deploy.sh` with `PLAN_ONLY` unset | dev: none, the simulator gets the new public key in the same apply. integration: sign-in fails until the new `rp_public_key_pem` is registered in the admin tool, so register it first if One Login allows two keys, or plan a short outage. A JWKS endpoint (SETUP-GUIDE Phase 3) removes this |
 | Rotate the session secret | `-replace=random_password.session` | Everyone is signed out |
+| Find what One Login returned for someone | Operational screens → the reference → the person's name. Or `GET /internal/v1/identity-checks/{checkId}/evidence` (SigV4). Both are recorded on the evidence record | — |
+| Remove someone's identity evidence (retention, or a request from the person) | `POST /internal/v1/identity-checks/{checkId}/evidence/redact` with `{"fields":["documents","addresses","credential"]}`, or `DELETE …/evidence` | The caseworker page shows what was removed, when and by whom (or that the record was deleted). The identity check itself (outcome, name, date of birth) stays, so applications still show as confirmed |
 | Clear all sessions | Delete `sess#…` items in DynamoDB, or rotate the session secret | Everyone is signed out |
 | Change who gets alerts | Update the `ALERT_EMAILS` GitHub variable and redeploy | New addresses must confirm |
 | Reproduce locally | `npm run simulator` + `npm run dev:sim`. Add `--env-file=.env.dynamo-local` to use DynamoDB Local | — |

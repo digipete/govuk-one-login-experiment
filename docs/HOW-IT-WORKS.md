@@ -47,7 +47,7 @@ In a real service, these pages could be built by a separate front-end team. The 
 
 A proven identity belongs to the **person**, not to an application. One application can have several people on it. One person can use the same proven identity for several applications, or for none yet.
 
-Each time someone proves their identity with One Login, we keep a record of that check: whether it passed, the confirmed name and date of birth, and when.
+Each time someone proves their identity with One Login, we keep a record of that check: whether it passed, the confirmed name and date of birth, and when. For confirmed checks we also keep an **evidence record**: everything One Login sent back, including its signed credential, so HMLR can apply its own retention rules (see [what we keep](#what-we-keep-from-each-identity-check)).
 
 An example, with made-up people:
 
@@ -87,6 +87,17 @@ The rules:
 - **Post Office checks.** The result goes to the application the person was invited to, or to none if they started without an invitation.
 - **Joining an application.** Only by invitation. Each person gets their own link, which only works for them, and signs in with their own One Login.
 
+## What we keep from each identity check
+
+When One Login confirms someone's identity, we keep:
+
+- **The signed credential**, exactly as One Login sent it. We can check later that it really came from One Login and hasn't been changed.
+- **What it says:** the level of confidence (P2), the verified name and date of birth, the address, and the photo ID used (passport or driving licence number and expiry, but only if we asked One Login for them).
+- **Who has looked at it.** Caseworkers see masked details by default. Viewing the full details, or fetching the record through the back-office API, is recorded.
+- **A review-by date.** A placeholder of 6 years after collection. Nothing is deleted automatically: HMLR's systems can remove parts of the record or delete it through the back-office API, when HMLR's retention schedule says so.
+
+One Login **doesn't** tell us its evidence scores (GPG 45), fraud signals (contra-indicators) or which route someone used to prove their identity. It acts on these itself, and sends a return code instead of an identity if the check fails.
+
 ## 2. Behind the scenes: the part in AWS
 
 This is the machinery nobody sees. It runs on Amazon Web Services (AWS) in London.
@@ -95,7 +106,7 @@ This is the machinery nobody sees. It runs on Amazon Web Services (AWS) in Londo
 |---|---|---|
 | **The app** (AWS Lambda) | Our code. It sends people to One Login, checks that what comes back is genuine and hasn't been tampered with, and decides which page to show next. It only runs when someone uses it. | The receptionist, who only clocks on when a visitor arrives |
 | **The front door** (API Gateway) | Gives the service its web address and passes visitors through to the app. | The building's entrance and street address |
-| **The memory** (DynamoDB) | Remembers who is signed in, and our own reference for each person, so returning users are recognised. It never stores passwords. | The visitor book |
+| **The memory** (DynamoDB) | Remembers who is signed in and our own reference for each person (so returning users are recognised), plus applications, invitations, identity checks and what One Login returned for them. It never stores passwords or photos. | The visitor book and the case files |
 | **The safe** (Secrets Manager) | Holds the secret key that proves to One Login that requests really come from us, plus the prototype's password. | A locked key cabinet |
 | **The monitoring** (CloudWatch) | Records what happened, shows a health dashboard, and emails an alert if something goes wrong. | CCTV and a fire alarm |
 | **The delivery pipeline** (GitHub Actions) | Every time we change the code, it tests the change automatically and, if the tests pass, puts the new version live. If the new version fails its checks, it switches back to the last working one. | A quality check before anything leaves the factory |

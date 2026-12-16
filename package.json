@@ -19,7 +19,9 @@
     "test:handoff": "node test/handoff.mjs",
     "test:journey": "node test/journey.mjs",
     "package:lambda": "bash scripts/package-lambda.sh",
-    "check:int": "NODE_USE_ENV_PROXY=1 node --env-file=.env.integration scripts/check-integration.mjs"
+    "check:int": "NODE_USE_ENV_PROXY=1 node --env-file=.env.integration scripts/check-integration.mjs",
+    "pay-stub": "PAY_STUB_WEBHOOK_URL=http://localhost:8080/webhooks/govuk-pay node --env-file=.env.simulator scripts/pay-stub.mjs",
+    "test:payments": "node test/payments.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.700.0",

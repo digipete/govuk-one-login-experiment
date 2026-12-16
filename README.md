@@ -10,6 +10,8 @@ A minimal, readable relying party (Node 22, Express, `openid-client` v6, `jose`)
 
 **Staff side:** the **operational screens** (`/operational`) let staff add an application reference, invite each person on it by email (each gets a personal link that already knows the reference), find a reference and see who has confirmed their identity. Click a person to see **what GOV.UK One Login returned** for them, masked until a caseworker asks for full details. Every confirmed check keeps an **evidence record**, including the signed credential, which HMLR's systems can fetch, redact or delete through the back-office API. See [docs/USER-JOURNEY.md](docs/USER-JOURNEY.md#applications-and-invitations).
 
+**Pay a fee (GOV.UK Pay):** signed-in people can pay an example fee with [GOV.UK Pay](https://www.payments.service.gov.uk/) (`/pay`), prefilled from One Login (verified name, email, their applications, Welsh). The payment shows on their account, on the application's operational page and in the back-office API. Locally it runs against a stand-in for Pay (`npm run pay-stub`); see [docs/GOVUK-PAY.md](docs/GOVUK-PAY.md) to use a real Pay test account.
+
 **See the user's journey:** the [plain-English walkthrough](https://digipete.github.io/govuk-one-login-experiment/) of signing in and proving your identity, screen by screen. It's published from [`docs/index.html`](docs/index.html) with GitHub Pages.
 
 ## Quick start (simulator)
@@ -18,7 +20,8 @@ A minimal, readable relying party (Node 22, Express, `openid-client` v6, `jose`)
 npm install
 npm run keys          # RSA 2048 key pair in ./keys (git-ignored)
 npm run simulator     # terminal 1 - :3000 (Docker if available, else builds from source)
-npm run dev:sim       # terminal 2 - :8080
+npm run pay-stub      # terminal 2 - :3001, stand-in for GOV.UK Pay (optional: /pay needs it)
+npm run dev:sim       # terminal 3 - :8080
 open http://localhost:8080
 ```
 
@@ -30,6 +33,7 @@ npm run test:journey    # user-facing pages and operational screens: invitations
                         # cancel, timeout, in-person return, shared identity checks, caseworker evidence
 npm run test:security   # injects 13 bad-token scenarios via the simulator; all must be rejected
 npm run test:handoff    # front-end contract: return_to, single-use code, internal API
+npm run test:payments   # pay a fee: prefill from One Login, paid, declined, cancelled, timed out, webhooks
 ```
 
 ## Integration environment
@@ -74,10 +78,11 @@ AWS_PROFILE=newacct bash scripts/aws/teardown.sh all  # remove everything
 | `src/applications.js`, `src/identities.js` | Applications and who is on them; identity checks as their own records, shared across applications |
 | `src/evidence.js` | What One Login returned for each confirmed check, kept for retention: masking, access log, redact, delete |
 | `src/users.js`, `src/internal-api.js` | `sub` to internal user ID mapping, single-use handoff codes, IAM-protected back-office API (users, applications, identity checks, evidence) |
+| `src/pay.js`, `src/payments.js`, `src/payment-routes.js` | GOV.UK Pay client and webhook check; payment records; the Pay a fee form, return and outcome pages ([docs/GOVUK-PAY.md](docs/GOVUK-PAY.md)) |
 | `src/store.js`, `src/log.js` | DynamoDB/in-memory store and session store; JSON logs and CloudWatch metrics |
 | `infra/` | Terraform: `bootstrap/` (once per account), `service/` (per environment), `envs/*.tfvars`, simulator image |
 | `.github/workflows/` | CI (tests on every PR), deploy (main to dev, manual to integration), destroy |
-| `scripts/` | Key generation, simulator launcher, security test, Lambda packaging; `scripts/aws/` bootstrap, deploy, teardown, inventory |
+| `scripts/` | Key generation, simulator launcher, GOV.UK Pay stand-in (`pay-stub.mjs`), security test, Lambda packaging; `scripts/aws/` bootstrap, deploy, teardown, inventory |
 | `compose.yaml` | Docker Compose alternative for the simulator |
 
 Not production-ready by design: no back-channel logout, no JWKS endpoint for our keys, no custom domain or WAF. Locally and on Render, sessions and users are in memory on a single instance; on AWS they are in DynamoDB. See Phase 3 of the guide.

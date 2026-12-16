@@ -15,6 +15,27 @@ import { esc, layout } from "./service.js";
 import { decodeJwt, decodeProtectedHeader } from "jose";
 import { checkCredential, getEvidence, logAccess, mask } from "./evidence.js";
 import { getIdentityCheck } from "./identities.js";
+import { FEES, outcome, pounds } from "./payments.js";
+
+// Payments made against an application (GOV.UK Pay), newest first.
+function paymentsTable(app) {
+  const list = Object.values(app.payments ?? {}).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  if (!list.length) return "";
+  const people = Object.fromEntries(invitationRows(app).filter((x) => x.userId).map((x) => [x.userId, x.name]));
+  return `<table class="table stack" id="payments"><caption>Payments</caption>
+    <thead><tr><th scope="col">Reference</th><th scope="col">What for</th><th scope="col">Paid by</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">GOV.UK Pay ID</th></tr></thead>
+    <tbody>${list
+      .map((p) => {
+        const o = outcome(p);
+        return `<tr><td data-l="Reference"><strong>${esc(p.reference)}</strong><span class="small" style="display:block">${esc(date(p.createdAt, true))}</span></td>
+          <td data-l="What for">${esc(FEES[p.feeId]?.label ?? p.description)}</td>
+          <td data-l="Paid by">${esc(people[p.userId] ?? "Signed-in person")}</td>
+          <td data-l="Amount">${esc(pounds(p.amount))}</td>
+          <td data-l="Status"><strong class="status ${o.kind === "paid" ? "done" : o.kind === "pending" ? "wait" : "bad"}">${esc(o.text)}</strong></td>
+          <td data-l="GOV.UK Pay ID"><code>${esc(p.paymentId)}</code></td></tr>`;
+      })
+      .join("")}</tbody></table>`;
+}
 
 const page = (req, title, body) => layout(title, body, req, { area: "operational" });
 const date = (iso, time = false) =>
@@ -215,6 +236,7 @@ export function operationalRoutes() {
          <a class="btn" href="/operational/references/${esc(ref)}/invite" id="invite-person">Invite someone to prove their identity</a>
          ${table}
          <p class="small">Statuses come from each person's own GOV.UK One Login identity check. Nobody can prove someone else's identity for them.</p>
+         ${paymentsTable(app)}
          <p><a href="/operational">Back to operational home</a></p>`
         )
       );

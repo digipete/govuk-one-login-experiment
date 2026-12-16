@@ -15,6 +15,7 @@ import { recordEvidence } from "./evidence.js";
 import { claim } from "./invitations.js";
 import { operationalRoutes } from "./operational.js";
 import { internalApi } from "./internal-api.js";
+import { payWebhook, paymentRoutes } from "./payment-routes.js";
 import { errorPage, problemPage, serviceDestination, serviceRoutes, sessionExpiredPage, signedOutPage } from "./service.js";
 
 const SESSION_MS = 60 * 60 * 1000; // Docs: One Login's own session lasts 1 hour; keep ours no longer.
@@ -36,7 +37,8 @@ app.use((_req, res, next) => {
     "Cache-Control": "no-store",
     // form-action also covers redirects after a form is sent. No form may lead to One Login: its
     // authorize endpoint redirects on to other addresses, which this list can't name. Use links.
-    "Content-Security-Policy": `default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self' ${new URL(config.issuer).origin}`,
+    // The one exception is GOV.UK Pay: "Continue to payment" posts, then redirects to Pay's pages.
+    "Content-Security-Policy": `default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self' ${new URL(config.issuer).origin}${config.pay ? ` ${config.pay.frontendOrigin}` : ""}`,
   });
   if (config.isHttps) res.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   next();
@@ -45,6 +47,9 @@ app.use((_req, res, next) => {
 // Server-to-server API for the front end (IAM-authorised on AWS). It sits before the prototype
 // password because SigV4 already uses the Authorization header. No browser session involved.
 app.use("/internal", internalApi);
+
+// GOV.UK Pay webhooks: signed by Pay, so before the prototype password and with no session.
+app.use(payWebhook());
 
 // Password on the whole prototype (HTTP basic auth), so a hosted demo isn't open to the internet.
 const digest = (s) => createHash("sha256").update(String(s)).digest();
@@ -354,6 +359,7 @@ app.get(paths.signedOut, async (req, res, next) => {
 
 // The user-facing service: start page, account, prove identity, check details, problems.
 app.use(operationalRoutes());
+app.use(paymentRoutes());
 app.use(serviceRoutes({ startJourney }));
 
 // eslint-disable-next-line no-unused-vars

@@ -35,6 +35,11 @@ jobs:
           npm run simulator > simulator.log 2>&1 &
           for i in $(seq 60); do curl -sf localhost:3000/.well-known/openid-configuration >/dev/null && exit 0; sleep 2; done
           cat simulator.log; exit 1
+      - name: Start GOV.UK Pay stand-in
+        run: |
+          npm run pay-stub > pay.log 2>&1 &
+          for i in $(seq 30); do curl -sf localhost:3001/healthz >/dev/null && exit 0; sleep 1; done
+          cat pay.log; exit 1
       - name: Start app
         run: |
           npm run start:sim > app.log 2>&1 &
@@ -47,11 +52,13 @@ jobs:
         run: npm run test:handoff
       - name: User journey (start page to confirmation, problems, in-person return)
         run: npm run test:journey
+      - name: Pay a fee (One Login sign-in joined to a GOV.UK Pay payment, against the stand-in)
+        run: npm run test:payments
       - name: Security (13 bad-token scenarios must all be rejected)
         run: npm run test:security
       - name: Logs on failure
         if: failure()
-        run: tail -n 200 app.log simulator.log
+        run: tail -n 200 app.log simulator.log pay.log
 
   infra:
     name: Terraform checks (offline)

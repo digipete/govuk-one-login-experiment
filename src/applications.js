@@ -109,5 +109,10 @@ export function forCaseworker(app) {
       linkedAt: p.linkedAt,
       updatedAt: p.updatedAt,
     })),
+    // GOV.UK Pay payments for this application: our record of Pay's state (see payments.js).
+    payments: Object.values(app.payments ?? {}).map((p) => ({
+      paymentId: p.paymentId, reference: p.reference, feeId: p.feeId, description: p.description, amount: p.amount,
+      userId: p.userId, status: p.status, finished: p.finished, failureCode: p.failureCode, createdAt: p.createdAt, updatedAt: p.updatedAt,
+    })),
   };
 }

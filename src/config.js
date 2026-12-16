@@ -51,10 +51,16 @@ async function loadPrototypePassword() {
 // Accept PKCS#1 ("BEGIN RSA PRIVATE KEY") as well as PKCS#8; the signing library needs PKCS#8.
 const toPkcs8 = (pem) => createPrivateKey(pem).export({ type: "pkcs8", format: "pem" });
 
-const [privateKeyPem, sessionSecret, prototypePassword] = await Promise.all([
+// GOV.UK Pay (optional): API key and webhook signing secret, from Secrets Manager on AWS.
+const optionalSecret = (arnVar, plainVar) =>
+  process.env[arnVar] ? readSecret(process.env[arnVar]) : Promise.resolve(process.env[plainVar] || undefined);
+
+const [privateKeyPem, sessionSecret, prototypePassword, payApiKey, payWebhookSecret] = await Promise.all([
   loadPrivateKey().then(toPkcs8),
   loadSessionSecret(),
   loadPrototypePassword(),
+  optionalSecret("PAY_API_KEY_SECRET_ARN", "PAY_API_KEY"),
+  optionalSecret("PAY_WEBHOOK_SECRET_ARN", "PAY_WEBHOOK_SECRET"),
 ]);
 
 // BASE_URL wins; on Render the service's public https address is provided automatically.
@@ -79,6 +85,25 @@ if (onLambda && (internalAuth !== "iam" || allowInsecureHttp)) {
 }
 
 const envName = process.env.ENV_NAME ?? "local";
+
+// GOV.UK Pay: on when PAY_API_URL is set. The real API is https://publicapi.payments.service.gov.uk;
+// locally it is the stub (scripts/pay-stub.mjs). Only test keys belong in this experiment.
+function payConfig() {
+  const apiUrl = (process.env.PAY_API_URL ?? "").replace(/\/$/, "");
+  if (!apiUrl) return null;
+  if (!payApiKey) throw new Error("PAY_API_URL is set but PAY_API_KEY (or PAY_API_KEY_SECRET_ARN) is not");
+  if (payApiKey.startsWith("api_live_")) throw new Error("Refusing a live GOV.UK Pay API key: this is an experiment, use a test key");
+  const real = new URL(apiUrl).hostname.endsWith("payments.service.gov.uk");
+  return {
+    apiUrl,
+    apiKey: payApiKey,
+    webhookSecret: payWebhookSecret ?? null,
+    // Where Pay's own payment pages are. The form that starts a payment redirects there, so the
+    // Content Security Policy's form-action has to allow it.
+    frontendOrigin: process.env.PAY_FRONTEND_ORIGIN ?? (real ? "https://card.payments.service.gov.uk" : new URL(apiUrl).origin),
+    real,
+  };
+}
 
 // Must match EXACTLY one of the URLs registered for the client in the admin tool.
 const redirectUri = process.env.OIDC_REDIRECT_URI ?? `${baseUrl}/oidc/authorization-code/callback`;
@@ -115,6 +140,7 @@ export const config = {
   internalAuth,
   // One Login returns 403 if User-Agent is missing; identify ourselves consistently.
   userAgent: `govuk-one-login-experiment/0.2.0 (${envName}; ${baseUrl})`,
+  pay: payConfig(),
 };
 
 // Routes are derived from the registered URLs so they can never drift apart.

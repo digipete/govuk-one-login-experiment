@@ -15,7 +15,7 @@ import { recordEvidence } from "./evidence.js";
 import { claim } from "./invitations.js";
 import { operationalRoutes } from "./operational.js";
 import { internalApi } from "./internal-api.js";
-import { payWebhook, paymentRoutes } from "./payment-routes.js";
+import { payInternalApi, payWebhook, paymentRoutes } from "./payment-routes.js";
 import { errorPage, problemPage, serviceDestination, serviceRoutes, sessionExpiredPage, signedOutPage } from "./service.js";
 
 const SESSION_MS = 60 * 60 * 1000; // Docs: One Login's own session lasts 1 hour; keep ours no longer.
@@ -37,8 +37,7 @@ app.use((_req, res, next) => {
     "Cache-Control": "no-store",
     // form-action also covers redirects after a form is sent. No form may lead to One Login: its
     // authorize endpoint redirects on to other addresses, which this list can't name. Use links.
-    // The one exception is GOV.UK Pay: "Continue to payment" posts, then redirects to Pay's pages.
-    "Content-Security-Policy": `default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self' ${new URL(config.issuer).origin}${config.pay ? ` ${config.pay.frontendOrigin}` : ""}`,
+    "Content-Security-Policy": `default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self' ${new URL(config.issuer).origin}`,
   });
   if (config.isHttps) res.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   next();
@@ -48,7 +47,9 @@ app.use((_req, res, next) => {
 // password because SigV4 already uses the Authorization header. No browser session involved.
 app.use("/internal", internalApi);
 
-// GOV.UK Pay webhooks: signed by Pay, so before the prototype password and with no session.
+// GOV.UK Pay (separate from the identity journey; see docs/GOVUK-PAY.md). Its back-office API
+// and webhook sit here, before the prototype password: one is IAM-signed, the other Pay-signed.
+app.use(payInternalApi());
 app.use(payWebhook());
 
 // Password on the whole prototype (HTTP basic auth), so a hosted demo isn't open to the internet.
@@ -359,8 +360,9 @@ app.get(paths.signedOut, async (req, res, next) => {
 
 // The user-facing service: start page, account, prove identity, check details, problems.
 app.use(operationalRoutes());
-app.use(paymentRoutes());
 app.use(serviceRoutes({ startJourney }));
+// GOV.UK Pay pages, after every identity route so they can never take one over.
+app.use(paymentRoutes());
 
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, _next) => {

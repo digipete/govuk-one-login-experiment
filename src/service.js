@@ -16,7 +16,6 @@ import { getApplication, isConfirmedOn, recordParty, STATUS, summarise, confirme
 import { ROLES, claim, markOpened, resolveLink } from "./invitations.js";
 import { addApplicationToProfile, getProfile, setIdentityCheckId, setPendingApplication } from "./users.js";
 import { getIdentityCheck, recordIdentityCheck } from "./identities.js";
-import { paymentsPanel } from "./payment-routes.js";
 import {
   ALGS, AUTH_LEVELS, CLAIM_OPTIONS, IDENTITY_MODES, LOCALES, SCOPES,
   authorizeRequest, clearSettings, defaults, normalise, readSettings, summary, writeSettings,
@@ -90,8 +89,7 @@ code{font-family:monospace;font-size:16px;word-break:break-all}
 .field{margin-bottom:30px}.field label{display:block;font-weight:700;margin-bottom:5px}
 .field input,.field select{font:inherit;font-size:19px;padding:6px 8px;border:2px solid #0b0c0c;width:100%;max-width:24em;background:#fff}
 .field.error{border-left:5px solid #d4351c;padding-left:15px}.field.error input,.field.error select{border-color:#d4351c}
-.field .msg,.form-group .msg{color:#d4351c;font-weight:700;margin:0 0 10px}
-.form-group.error{border-left:5px solid #d4351c;padding-left:15px}
+.field .msg{color:#d4351c;font-weight:700;margin:0 0 10px}
 .error-summary{border:5px solid #d4351c;padding:15px 20px;margin-bottom:30px}.error-summary h2{margin-top:0}.error-summary a{color:#d4351c;font-weight:700}
 .email{border:1px solid #b1b4b6;background:#fff;padding:20px;margin:0 0 30px;box-shadow:0 2px 0 #b1b4b6}
 .email .meta{font-size:16px;border-bottom:1px solid #b1b4b6;padding-bottom:10px;margin-bottom:20px}.email .meta p{margin:0 0 4px}
@@ -137,7 +135,7 @@ ${
 
 // --- Reading what One Login returned, for display -----------------------------------------
 
-export function nameOf(identity) {
+function nameOf(identity) {
   const parts = identity?.vc?.credentialSubject?.name?.[0]?.nameParts ?? [];
   const given = parts.filter((p) => p.type === "GivenName").map((p) => p.value);
   const family = parts.filter((p) => p.type === "FamilyName").map((p) => p.value);
@@ -434,7 +432,6 @@ export function serviceRoutes({ startJourney }) {
          <h1>${name ? `Welcome, ${esc(name)}` : "You've signed in"}</h1>
          ${body}
          ${applications}
-         ${await paymentsPanel(u.userId)}
          <h2>Your GOV.UK One Login</h2>
          <table class="summary"><tbody>
            <tr><th scope="row">Email address</th><td id="email">${esc(u.userinfo?.email ?? "Not shared")}</td></tr>

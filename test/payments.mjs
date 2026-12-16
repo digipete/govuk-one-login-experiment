@@ -1,6 +1,6 @@
 // Pay a fee: GOV.UK One Login sign-in joined to a GOV.UK Pay payment.
 // Prereqs: `npm run simulator`, `npm run pay-stub` and `npm run start:sim` running.
-// Covers: the form and its validation, prefilling from One Login, check answers, paying with a test
+// Covers: identity pages left unchanged, the form and its validation, prefilling from One Login, check answers, paying with a test
 // card, a declined card, cancelling on the payment page, a timed-out payment, staff and API views,
 // the return link from another browser, and signed webhooks.
 import { createRequire } from "node:module";
@@ -72,6 +72,8 @@ try {
   await step("signed in, identity not yet proven: application fee is locked, name must be typed", async () => {
     await page.goto(`${BASE}/start`);
     await page.waitForSelector("#prove-identity", { timeout: 10000 });
+    await page.goto(`${BASE}/payments`);
+    await page.waitForSelector("#no-payments");
     await page.click("#pay-a-fee");
     expect(await page.isDisabled("#fee-application"), "Application fee should need a confirmed identity");
     expect((await page.inputValue("#email")) === SIM_EMAIL, "Email not prefilled from One Login");
@@ -102,8 +104,16 @@ try {
     await page.waitForSelector("#confirmation");
   });
   let verifiedName;
+  await step("identity pages are unchanged: no payment content, no Pay origin in their security policy", async () => {
+    for (const path of ["/", "/account", "/check-details", "/confirmation", "/settings"]) {
+      const res = await page.request.get(`${BASE}${path}`);
+      const html = await res.text();
+      expect(!/pay a fee|payment/i.test(html), `${path} mentions payments`);
+      expect(!res.headers()["content-security-policy"].includes(PAY), `${path} CSP allows Pay`);
+    }
+  });
   await step("form is prefilled from One Login: confirmed name (read only), email, application", async () => {
-    await page.goto(`${BASE}/account`);
+    await page.goto(`${BASE}/payments`);
     await page.click("#pay-a-fee");
     verifiedName = await page.inputValue("#name");
     expect(verifiedName && (await page.getAttribute("#name", "readonly")) !== null, "Confirmed name not used");
@@ -118,6 +128,8 @@ try {
     await page.click("#continue");
     expect((await text("#check-amount")) === "£20", "Amount on check answers");
     expect((await text("#check-application")) === REF, "Application on check answers");
+    const csp = (await page.request.get(`${BASE}/pay/check`)).headers()["content-security-policy"];
+    expect(csp.includes(`form-action 'self'`) && csp.includes(PAY), `Check answers CSP should allow Pay: ${csp}`);
     await page.click("#continue-to-payment");
     await page.waitForSelector("#card-no", { timeout: 10000 });
     expect(page.url().startsWith(PAY), `Not on the payment page: ${page.url()}`);
@@ -144,36 +156,41 @@ try {
     await page.click("#cancel-payment");
     await page.waitForSelector("#payment-cancelled", { timeout: 10000 });
   });
-  await step("left on the payment page: account shows it in progress, and the person can cancel it", async () => {
+  await step("left on the payment page: your payments shows it in progress, and the person can cancel it", async () => {
     await startPayment("official-copy", "none");
     await page.waitForSelector("#card-no");
-    await page.goto(`${BASE}/account`);
+    await page.goto(`${BASE}/payments`);
     const t = await text("#payments");
     expect(t.includes("Paid") && t.includes("Card declined") && t.includes("Cancelled") && t.includes("In progress"), `Payments: ${t}`);
     await page.click("#payments form button");
     await page.waitForSelector("#payment-cancelled", { timeout: 10000 });
   });
-  await step("timed out at GOV.UK Pay (P0020): found from the account page", async () => {
+  await step("timed out at GOV.UK Pay (P0020): found from your payments", async () => {
     await startPayment("search", "none");
     await page.waitForSelector("#card-no");
     const token = new URL(page.url()).pathname.split("/").pop();
     expect((await fetch(`${PAY}/_stub/secure/${token}/expire`, { method: "POST" })).status === 204, "Stand-in did not expire it");
-    await page.goto(`${BASE}/account`);
+    await page.goto(`${BASE}/payments`);
     await page.click("#payments tbody tr:first-child a");
     await page.waitForSelector("#payment-expired", { timeout: 10000 });
   });
   await step("staff see the payments against the application", async () => {
-    await ops.goto(`${BASE}/operational/references/${REF}`);
+    await ops.goto(`${BASE}/operational/payments`);
+    await ops.fill("#reference", REF.toLowerCase());
+    await ops.click("#find-payments");
     const t = await ops.textContent("#payments");
     expect(t.includes("Application fee") && t.includes("£20") && t.includes("Paid") && t.includes("Kim Payer"), `Staff table: ${t}`);
     expect(t.includes("Card declined"), "Declined payment missing for staff");
     expect(!t.includes("Official search"), "Payment not for this application shown");
+    await ops.goto(`${BASE}/operational/references/${REF}`);
+    expect(!(await ops.$("#payments")) && !/payment/i.test(await ops.textContent("main")), "Identity checks page changed");
   });
-  await step("back-office API includes the payments", async () => {
-    const res = await fetch(`${BASE}/internal/v1/applications/${REF}`);
-    const body = await res.json();
-    const paid = body.application?.payments?.find((p) => p.status === "success");
-    expect(paid?.amount === 2000 && paid.feeId === "application", `API: ${JSON.stringify(body.application?.payments)}`);
+  await step("back-office API: payments on their own endpoint; the application endpoint is unchanged", async () => {
+    const body = await (await fetch(`${BASE}/internal/v1/payments?application=${REF}`)).json();
+    const paid = body.payments?.find((p) => p.status === "success");
+    expect(paid?.amount === 2000 && paid.feeId === "application", `API: ${JSON.stringify(body.payments)}`);
+    const app = await (await fetch(`${BASE}/internal/v1/applications/${REF}`)).json();
+    expect(app.application && !("payments" in app.application), "Application API response changed");
   });
   await step("the return link in another browser shows the outcome but nothing personal", async () => {
     const other = await (await browser.newContext(creds)).newPage();

@@ -91,8 +91,14 @@ const envName = process.env.ENV_NAME ?? "local";
 function payConfig() {
   const apiUrl = (process.env.PAY_API_URL ?? "").replace(/\/$/, "");
   if (!apiUrl) return null;
-  if (!payApiKey) throw new Error("PAY_API_URL is set but PAY_API_KEY (or PAY_API_KEY_SECRET_ARN) is not");
-  if (payApiKey.startsWith("api_live_")) throw new Error("Refusing a live GOV.UK Pay API key: this is an experiment, use a test key");
+  // A Pay problem must never stop the identity service starting: switch payments off and say why.
+  const off = (reason) => {
+    console.error(JSON.stringify({ level: "error", msg: `GOV.UK Pay switched off: ${reason}` }));
+    return null;
+  };
+  if (!payApiKey) return off("PAY_API_URL is set but PAY_API_KEY (or PAY_API_KEY_SECRET_ARN) is not");
+  if (payApiKey.startsWith("api_live_")) return off("a live API key was given; this experiment takes test keys only");
+  if (!URL.canParse(apiUrl)) return off("PAY_API_URL is not a URL");
   const real = new URL(apiUrl).hostname.endsWith("payments.service.gov.uk");
   return {
     apiUrl,

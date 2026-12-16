@@ -4,7 +4,10 @@
 //                                 description, status, finished, failureCode, createdAt, updatedAt, history[] }
 //   payreturn#<returnId>     -> { paymentId }   the id in our return_url (never Pay's own id)
 //   userpayments#<userId>    -> [paymentId...]  newest first
-//   application#<REF>.payments[paymentId] -> summary, for staff and HMLR's systems
+//   apppayments#<REF>        -> { paymentId: summary }  for staff and HMLR's systems
+//
+// Payments keep their own records. They read the identity side's records (who is signed in,
+// their confirmed name, which applications they're on) and never write to them.
 //
 // The amount always comes from FEES on the server, never from the form.
 // The status only ever comes from Pay (GET /v1/payments/{id} or a signed webhook),
@@ -71,12 +74,12 @@ export async function recordPayment({ payment, returnId, userId, applicationRef,
 }
 
 async function linkToApplication(ref, record) {
-  // kv.update writes whatever it is given, so never call it for a record that isn't there.
-  if (!(await kv.get(`application#${ref}`))) return;
-  await kv.update(`application#${ref}`, (app) => {
-    app.payments = { ...(app.payments ?? {}), [record.paymentId]: summaryOf(record) };
-    return app;
-  });
+  await kv.update(`apppayments#${ref}`, (list) => ({ ...(list ?? {}), [record.paymentId]: summaryOf(record) }));
+}
+
+// Payments for one application, newest first.
+export async function paymentsForApplication(ref) {
+  return Object.values((await kv.get(`apppayments#${ref}`)) ?? {}).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 // Apply a state from Pay. A finished payment never changes again (Pay's states are final),

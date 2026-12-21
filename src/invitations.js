@@ -6,12 +6,18 @@
 //
 //   application#<REF>        -> { reference, description, createdBy, createdAt, parties, invitations }
 //   invitation               -> { inviteId, name, email, role, status, sentAt, openedAt?,
-//                                 userId?, claimedAt?, oneLoginEmail?, emailMismatch? }
+//                                 userId?, claimedAt?, oneLoginEmail?, emailMismatch?, flags? }
 //   invite#<sha256(token)>   -> { reference, inviteId }        (we never store the link itself)
 //   index#references         -> [REF, ...] newest first        (for the operational home page)
 //
-// Once someone signs in through an invitation it is theirs: the same link can't be used by
-// another One Login account. Their identity check is matched to the invitation by our userId.
+// Once someone signs in through an invitation and their account is accepted, the invitation is
+// theirs: the same link can't be used by another One Login account. Their identity check is
+// matched to the invitation by our userId.
+//
+// After signing in, the One Login email is checked against the invited email BEFORE the link is
+// claimed. A match carries straight on. A mismatch is shown to the person, who can sign in with
+// another account, continue with this one, or say the invitation isn't for them. Every route that
+// isn't the straightforward one adds a review flag for caseworkers (see FLAGS).
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { kv } from "./store.js";
 import { getApplication, normaliseReference } from "./applications.js";
@@ -34,6 +40,19 @@ export const INVITE_STATUS = {
   identity_not_confirmed: "Identity not confirmed",
   not_finished: "Did not finish",
   details_missing: "Identity details not received",
+  not_for_them: "Opened by someone it wasn't for",
+};
+
+// Routes that weren't straightforward. Each one is kept on the invitation, with when it happened,
+// so a caseworker can review it. Flags are never removed.
+export const FLAGS = {
+  different_email: "Continued with a different email address from the one invited",
+  switched_account: "Signed in with another account first, then switched",
+  not_for_them: "Someone who signed in said this invitation wasn't for them",
+  link_reused: "Another One Login account tried to use this invitation link",
+  name_differs: "The name confirmed by One Login differs from the name on the invitation",
+  reused_identity: "Used an identity proved earlier, not a new check",
+  identity_retry: "Identity was not confirmed at first, then confirmed later",
 };
 
 const LINK_DAYS = 28;
@@ -147,9 +166,56 @@ export function markOpened(reference, inviteId) {
   });
 }
 
+// Does the name One Login confirmed look like a different person from the invited name? Compares
+// the last name and the first initial, ignoring case and punctuation (Kim / Kimberley is fine).
+export function namesDiffer(invited, verified) {
+  const words = (n) => String(n ?? "").toLowerCase().replace(/[^a-z\s'-]/g, " ").split(/\s+/).filter(Boolean);
+  const a = words(invited), b = words(verified);
+  if (!a.length || !b.length) return false;
+  return a.at(-1) !== b.at(-1) || a[0][0] !== b[0][0];
+}
+
+export async function getInvitation(reference, inviteId) {
+  return (await getApplication(reference))?.invitations?.[inviteId];
+}
+
+// Add a review flag (once per code and note). Returns nothing.
+export async function flagInvitation(reference, inviteId, code, note = null) {
+  if (!FLAGS[code]) throw new Error(`Unknown flag ${code}`);
+  await kv.update(appKey(reference), (current) => {
+    const i = current?.invitations?.[inviteId];
+    if (!i) return current;
+    const flags = i.flags ?? [];
+    if (!flags.some((f) => f.code === code && f.note === note)) {
+      current.invitations[inviteId] = { ...i, flags: [...flags, { code, note, at: new Date().toISOString() }].slice(-50) };
+    }
+    return current;
+  });
+}
+
+// Before claiming: is this account allowed to use the invitation, and does its email match?
+// "mine" = already claimed by this account; "someone_else" = claimed by another account;
+// "match" / "mismatch" = not claimed yet, emails compared ignoring case and spaces.
+export async function checkAccount(reference, inviteId, userId, oneLoginEmail) {
+  const i = await getInvitation(reference, inviteId);
+  if (!i) return "missing";
+  if (i.userId) return i.userId === userId ? "mine" : "someone_else";
+  return sameEmail(oneLoginEmail, i.email) ? "match" : "mismatch";
+}
+
+// Someone who signed in says the invitation isn't for them. The link stays unclaimed.
+export async function markNotForThem(reference, inviteId, oneLoginEmail) {
+  await kv.update(appKey(reference), (current) => {
+    const i = current?.invitations?.[inviteId];
+    if (i && !i.userId) current.invitations[inviteId] = { ...i, status: "not_for_them" };
+    return current;
+  });
+  await flagInvitation(reference, inviteId, "not_for_them", oneLoginEmail ? `Signed in as ${oneLoginEmail}` : null);
+}
+
 // Tie the invitation to the One Login account that signed in through it. Returns { ok } or
 // { ok: false, reason: "someone_else" } if a different account already used this invitation.
-// A different email address is allowed, but flagged for the operational user.
+// Callers check the email first (checkAccount); a different email is recorded and flagged.
 export async function claim(reference, inviteId, userId, oneLoginEmail) {
   let result = { ok: true };
   await kv.update(appKey(reference), (current) => {
@@ -166,7 +232,7 @@ export async function claim(reference, inviteId, userId, oneLoginEmail) {
       ...i,
       userId,
       claimedAt: i.claimedAt ?? new Date().toISOString(),
-      status: ["sent", "opened"].includes(i.status) ? "signed_in" : i.status,
+      status: ["sent", "opened", "not_for_them"].includes(i.status) ? "signed_in" : i.status,
       oneLoginEmail: oneLoginEmail ?? i.oneLoginEmail ?? null,
       emailMismatch: oneLoginEmail ? !sameEmail(oneLoginEmail, i.email) : (i.emailMismatch ?? false),
     };
@@ -195,6 +261,7 @@ export function invitationRows(app) {
         openedAt: i.openedAt ?? null,
         oneLoginEmail: i.oneLoginEmail ?? null,
         emailMismatch: Boolean(i.emailMismatch),
+        flags: (i.flags ?? []).map((f) => ({ ...f, text: FLAGS[f.code] ?? f.code })),
         verifiedName: party?.name ?? null,
         verifiedAt: party?.status === "identity_confirmed" ? party.verifiedAt : null,
         identityCheckId: party?.identityCheckId ?? null,

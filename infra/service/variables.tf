@@ -51,7 +51,7 @@ variable "iv_did_uri" {
 }
 variable "oidc_scopes" {
   type    = string
-  default = "openid email phone"
+  default = "openid email"
 }
 
 # ---------- App ----------

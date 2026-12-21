@@ -13,7 +13,9 @@
 import express from "express";
 import { config } from "./config.js";
 import { getApplication, isConfirmedOn, recordParty, STATUS, summarise, confirmedParty } from "./applications.js";
-import { ROLES, claim, markOpened, resolveLink } from "./invitations.js";
+import {
+  ROLES, checkAccount, claim, flagInvitation, getInvitation, markNotForThem, markOpened, namesDiffer, resolveLink,
+} from "./invitations.js";
 import { addApplicationToProfile, getProfile, setIdentityCheckId, setPendingApplication } from "./users.js";
 import { getIdentityCheck, recordIdentityCheck } from "./identities.js";
 import {
@@ -367,7 +369,7 @@ async function applicationsList(userId) {
 
 // --- Routes ---------------------------------------------------------------------------------
 
-export function serviceRoutes({ startJourney }) {
+export function serviceRoutes({ startJourney, signOutThen }) {
   const r = express.Router();
   r.use(express.urlencoded({ extended: false, limit: "4kb" }));
   const signedIn = (req, res, next) => (req.session.user ? next() : res.redirect("/session-expired"));
@@ -623,30 +625,152 @@ export function serviceRoutes({ startJourney }) {
   const invitationProblem = (req, title, text) =>
     layout(title, `<h1>${esc(title)}</h1>${text}<p>If you think this is wrong, contact the person who sent you the invitation.</p>`, req);
 
-  // Where to go once someone has signed in through an invitation.
+  // Once the invitation belongs to this account: where to go next.
+  async function afterClaim(req, res, status = 302) {
+    const inv = req.session.invite;
+    const u = req.session.user;
+    req.session.applicationRef = inv.reference;
+    delete req.session.switchedFrom;
+    await addApplicationToProfile(u.userId, inv.reference);
+    // Already confirmed on this application? It keeps the identity check it was linked to.
+    // Already proved their identity? Offer to use it rather than doing it all again.
+    const next = isConfirmedOn(await getApplication(inv.reference), u.userId)
+      ? "/invite/already-confirmed"
+      : u.identity ? "/invite/use-identity" : "/prove-your-identity";
+    req.session.save(() => res.redirect(status, next));
+  }
+  // Claim the invitation for this account, flagging anything a caseworker should review.
+  async function claimFor(req) {
+    const inv = req.session.invite;
+    const u = req.session.user;
+    const email = u.userinfo?.email ?? null;
+    const claimed = await claim(inv.reference, inv.inviteId, u.userId, email);
+    if (!claimed.ok) return false;
+    const invitation = await getInvitation(inv.reference, inv.inviteId);
+    if (invitation?.emailMismatch) {
+      await flagInvitation(inv.reference, inv.inviteId, "different_email", `Invited at ${invitation.email}, signed in as ${email ?? "no email"}`);
+    }
+    if (req.session.switchedFrom) {
+      await flagInvitation(inv.reference, inv.inviteId, "switched_account", `First signed in as ${req.session.switchedFrom}`);
+    }
+    return true;
+  }
+  const inviteUsed = (req, res) => {
+    delete req.session.invite;
+    delete req.session.applicationRef;
+    req.session.save(() => res.redirect("/invite/used"));
+  };
+
+  // After signing in through an invitation: check the account against the invitation BEFORE the
+  // link is claimed. A matching email carries straight on; a different one is shown to the person.
   r.get("/invite/continue", signedIn, async (req, res, next) => {
     try {
       const inv = req.session.invite;
       if (!inv) return res.redirect("/account");
       const u = req.session.user;
-      const claimed = await claim(inv.reference, inv.inviteId, u.userId, u.userinfo?.email);
-      if (!claimed.ok) {
-        delete req.session.invite;
-        delete req.session.applicationRef;
-        return req.session.save(() => res.redirect("/invite/used"));
+      const state = await checkAccount(inv.reference, inv.inviteId, u.userId, u.userinfo?.email);
+      if (state === "missing") return res.redirect("/account");
+      if (state === "someone_else") {
+        await flagInvitation(inv.reference, inv.inviteId, "link_reused");
+        return inviteUsed(req, res);
       }
-      req.session.applicationRef = inv.reference;
-      await addApplicationToProfile(u.userId, inv.reference);
-      // Already confirmed on this application? It keeps the identity check it was linked to.
-      // Already proved their identity? Offer to use it rather than doing it all again.
-      const next = isConfirmedOn(await getApplication(inv.reference), u.userId)
-        ? "/invite/already-confirmed"
-        : u.identity ? "/invite/use-identity" : "/prove-your-identity";
-      req.session.save(() => res.redirect(next));
+      if (state === "mismatch") return res.redirect("/invite/check-account");
+      if (state === "match" && !(await claimFor(req))) return inviteUsed(req, res);
+      await afterClaim(req, res);
     } catch (err) {
       next(err);
     }
   });
+
+  // The email they signed in with is different from the one they were invited at.
+  r.get("/invite/check-account", signedIn, async (req, res, next) => {
+    try {
+      const inv = req.session.invite;
+      const u = req.session.user;
+      if (!inv) return res.redirect("/account");
+      if ((await checkAccount(inv.reference, inv.inviteId, u.userId, u.userinfo?.email)) !== "mismatch") {
+        return res.redirect("/invite/continue");
+      }
+      const invitation = await getInvitation(inv.reference, inv.inviteId);
+      const triedAgain = Boolean(req.session.switchedFrom);
+      res.send(
+        layout(
+          "Check the account you signed in with",
+          `<span class="caption">Application ${esc(inv.reference)}</span>
+           <h1>Check the account you signed in with</h1>
+           <p>This invitation was sent to <strong id="invited-email">${esc(invitation.email)}</strong>.</p>
+           <p>You signed in to GOV.UK One Login as <strong id="signed-in-email">${esc(u.userinfo?.email ?? "an account with no email address")}</strong>.</p>
+           ${triedAgain ? `<div class="inset" id="tried-again">You've already tried signing in with another account. If you cannot sign in with ${esc(invitation.email)}, you can continue with this account.</div>` : ""}
+           <h2>If you have a GOV.UK One Login for ${esc(invitation.email)}</h2>
+           <p>Sign in with that account instead. We'll sign you out of GOV.UK One Login first.</p>
+           <p><a class="btn" href="/invite/switch-account" id="switch-account">Sign in with a different account</a></p>
+           <h2>If this is the account you want to use</h2>
+           <p>For example, if you were invited at an old or work email address. We'll let the people handling the application know you used a different email address.</p>
+           <form method="post" action="/invite/check-account"><button class="btn secondary" type="submit" id="continue-with-account">Continue with this account</button></form>
+           <h2>If this invitation is not for you</h2>
+           <p><a href="/invite/not-for-me" id="not-for-me">This invitation is not for me</a></p>`,
+          req
+        )
+      );
+    } catch (err) {
+      next(err);
+    }
+  });
+  r.post("/invite/check-account", signedIn, async (req, res, next) => {
+    try {
+      const inv = req.session.invite;
+      const u = req.session.user;
+      if (!inv) return res.redirect(303, "/account");
+      const state = await checkAccount(inv.reference, inv.inviteId, u.userId, u.userinfo?.email);
+      if (state === "someone_else") {
+        await flagInvitation(inv.reference, inv.inviteId, "link_reused");
+        delete req.session.invite;
+        delete req.session.applicationRef;
+        return req.session.save(() => res.redirect(303, "/invite/used"));
+      }
+      if (state === "missing") return res.redirect(303, "/account");
+      if (state !== "mine" && !(await claimFor(req))) return res.redirect(303, "/invite/used");
+      await afterClaim(req, res, 303);
+    } catch (err) {
+      next(err);
+    }
+  });
+  // Links, not forms: both go on to One Login's sign-out page.
+  r.get("/invite/switch-account", signedIn, (req, res, next) => {
+    const inv = req.session.invite;
+    if (!inv) return res.redirect("/account");
+    signOutThen(req, res, next, {
+      after: "/invite/sign-in",
+      carry: { invite: inv, applicationRef: inv.reference, switchedFrom: req.session.user.userinfo?.email ?? "an account with no email" },
+    });
+  });
+  r.get("/invite/sign-in", (req, res, next) => {
+    if (!req.session.invite) return res.redirect("/");
+    if (req.session.user) return res.redirect("/invite/continue");
+    go("auth", { separate: true })(req, res, next);
+  });
+  r.get("/invite/not-for-me", signedIn, async (req, res, next) => {
+    try {
+      const inv = req.session.invite;
+      if (!inv) return res.redirect("/account");
+      const state = await checkAccount(inv.reference, inv.inviteId, req.session.user.userId, req.session.user.userinfo?.email);
+      if (state === "mismatch" || state === "match") await markNotForThem(inv.reference, inv.inviteId, req.session.user.userinfo?.email);
+      signOutThen(req, res, next, { after: "/invite/not-for-you" });
+    } catch (err) {
+      next(err);
+    }
+  });
+  r.get("/invite/not-for-you", (req, res) =>
+    res.send(
+      layout(
+        "You've been signed out",
+        `<h1 id="not-for-you">You've been signed out</h1>
+         <p>Thank you for telling us. We've let the people handling the application know that this invitation reached someone it was not meant for.</p>
+         <p>You do not need to do anything else. If you were expecting an invitation, contact the person who asked you to prove your identity.</p>`,
+        req
+      )
+    )
+  );
   r.get("/invite/used", (req, res) =>
     res.status(403).send(
       invitationProblem(req, "This invitation has already been used", `<p id="invite-used">Someone else has already signed in with this invitation. Each invitation link can only be used by one person.</p>`)
@@ -697,7 +821,14 @@ export function serviceRoutes({ startJourney }) {
         u.identity.checkId = check.checkId;
         await setIdentityCheckId(u.userId, check.checkId);
       }
-      await recordParty(ref, u.userId, { ...confirmedParty(check), reused: true });
+      const app = await recordParty(ref, u.userId, { ...confirmedParty(check), reused: true });
+      // Reusing an earlier check is a route caseworkers may want to look at (it could be old).
+      if (app.parties[u.userId]?.identityCheckId === check.checkId) {
+        const { inviteId } = req.session.invite;
+        await flagInvitation(ref, inviteId, "reused_identity", `Proved on ${fmt(check.verifiedAt)}`);
+        const invited = (await getInvitation(ref, inviteId))?.name;
+        if (namesDiffer(invited, check.name)) await flagInvitation(ref, inviteId, "name_differs", `Invited as ${invited}, confirmed as ${check.name}`);
+      }
       u.detailsConfirmedAt = new Date().toISOString();
       req.session.save(() => res.redirect(303, "/confirmation"));
     } catch (err) {
@@ -727,8 +858,11 @@ export function serviceRoutes({ startJourney }) {
              <tr><th scope="row">Invitation for</th><td>${esc(invitation.name)}</td></tr>
              <tr><th scope="row">Your recorded role</th><td>${esc(ROLES[invitation.role] ?? invitation.role)}</td></tr>
            </tbody></table>
+           <h2>Use your GOV.UK One Login if you have one</h2>
+           <p>This invitation was sent to <strong id="landing-email">${esc(invitation.email)}</strong>. If you have a GOV.UK One Login for that email address, sign in with it.</p>
+           <p>You may already have one if you've used other government services online. Your <a href="${esc(config.accountUrl)}">GOV.UK One Login home</a> lists the services you've used. Only create a new one if you do not have one.</p>
            <h2>What happens next</h2>
-           <p>You'll sign in or create a GOV.UK One Login, then prove your identity, usually with photo ID such as a passport or driving licence. Only you can do this: nobody else can prove your identity for you.</p>
+           <p>You'll sign in with GOV.UK One Login, then come back here to check the account you used. After that you'll prove your identity, usually with photo ID such as a passport or driving licence. Only you can do this: nobody else can prove your identity for you.</p>
            <p>If you've already proved your identity with us, you can use that instead.</p>
            <a class="btn start" href="/invite/${esc(req.params.token)}/continue" id="accept-invite">Continue</a>
            <p class="small">If this invitation is not for you, do not continue.</p>`,
@@ -748,7 +882,8 @@ export function serviceRoutes({ startJourney }) {
       req.session.invite = { reference: found.reference, inviteId: found.inviteId };
       req.session.applicationRef = found.reference;
       if (req.session.user) return req.session.save(() => res.redirect("/invite/continue"));
-      go("auth")(req, res, next); // sign in (and, in same-request mode, prove identity) first
+      // Always sign in on its own first, so the account can be checked before any identity check.
+      go("auth", { separate: true })(req, res, next);
     } catch (err) {
       next(err);
     }

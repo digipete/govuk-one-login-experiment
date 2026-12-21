@@ -190,7 +190,8 @@ footer{border-top:1px solid var(--rule);color:var(--muted);font-size:14px}
       <div class="what">
         <div><h3>No photo ID, or no smartphone</h3><p>One Login offers other routes. Some people prove their identity in person at a Post Office instead; they have 16 days to do it, then return to Assent.</p></div>
         <div><h3>Identity can't be confirmed</h3><p>Assent is told it couldn't be confirmed, with a reason code, instead of receiving identity details. Assent should then explain what to do next and where to get help.</p></div>
-        <div><h3>Already signed in elsewhere</h3><p>If you signed in to One Login recently on the same browser, you may go straight back to Assent without entering anything.</p></div>
+        <div><h3>Signed in with a different email</h3><p>Assent shows the email the invitation was sent to and the one you signed in with. You can sign in with a different account, carry on with this one, or say the invitation isn't for you. Staff handling the application are told which you chose.</p></div>
+        <div><h3>Already signed in elsewhere</h3><p>If you signed in to One Login recently on the same browser, you may go straight back to Assent without entering anything, with whichever account you used last. That's one reason Assent checks the account against the invitation.</p></div>
       </div>
     </div>
   </div>
@@ -269,13 +270,13 @@ const A="assent",O="ol";
 // Screen parts: [type, ...]. A trailing "!" marks the part the user acts on.
 const S=[
 {st:"a",at:A,t:"Open your invitation",
- scr:[["h","You've been invited to prove your identity"],["p","You've been asked to prove your identity for an application. You'll do this with GOV.UK One Login."],["sum",[["Application reference","ASN-4821-KQ"],["Invitation for","Kim Example"],["Your recorded role","Executor"]]],["btn","Continue","!"]],
+ scr:[["h","You've been invited to prove your identity"],["p","You've been asked to prove your identity for an application. You'll do this with GOV.UK One Login."],["sum",[["Application reference","ASN-4821-KQ"],["Invitation for","Kim Example"],["Your recorded role","Executor"]]],["h4","Use your GOV.UK One Login if you have one"],["p","This invitation was sent to kim.example@example.com. If you have a GOV.UK One Login for that email address, sign in with it."],["btn","Continue","!"]],
  do:"Select Prove your identity in the email you were sent. Check the details, then select Continue.",
  bh:"Staff at Assent invited you by email. The link is just for you and already knows the application reference, so you never type it. Assent then sends you to GOV.UK One Login and asks for a medium-strength sign-in: a password plus a security code.",
- tech:"The link works for 28 days and only for the first One Login account that uses it; Assent stores only a hash of it. Then a redirect to <code>/authorize</code> with <code>vtr=[\"Cl.Cm\"]</code>, <code>state</code> and <code>nonce</code>. See <a href=\"#identities-and-applications\">how identities and applications fit together</a>."},
+ tech:"The link works for 28 days and becomes yours once your account is checked; Assent stores only a hash of it. Invitations always sign in first, without identity, so the account can be checked. Then a redirect to <code>/authorize</code> with <code>vtr=[\"Cl.Cm\"]</code>, <code>state</code> and <code>nonce</code>. See <a href=\"#identities-and-applications\">how identities and applications fit together</a>."},
 {st:"b",at:O,t:"Create an account or sign in",
  scr:[["h","Create a GOV.UK One Login or sign in"],["p","You can use the same GOV.UK One Login for other government services."],["btn","Create a GOV.UK One Login","!"],["btn2","Sign in"]],
- do:"First time? Select Create a GOV.UK One Login. If you already have one, select Sign in instead.",
+ do:"Already have a GOV.UK One Login, for example from another government service? Select Sign in and use it. Only create one if you do not have one.",
  bh:"You are now on GOV.UK One Login, not Assent. Nothing you type from here goes to Assent.",
  tech:"Hosted by One Login. Assent is not involved until you return."},
 {st:"b",at:O,t:"Enter your email address",
@@ -306,13 +307,13 @@ const S=[
 {st:"b",at:O,t:"Account created",
  scr:[["h","You've created your GOV.UK One Login"],["p","You can now continue to Assent."],["btn","Continue","!"]],
  do:"Select Continue.",
- bh:"One Login sends you back to Assent with a one-time pass. Assent swaps it for a sealed note saying who you are, checks the seal really is One Login's, then asks for your email and phone.",
+ bh:"One Login sends you back to Assent with a one-time pass. Assent swaps it for a sealed note saying who you are, checks the seal really is One Login's, then asks for your email address.",
  tech:"Authorisation code to <code>/token</code> (signed client assertion), ID token signature, issuer, audience, nonce and <code>vot</code> checked, then <code>/userinfo</code>."},
 {st:"c",at:A,t:"Ready to prove your identity",
  scr:[["h","Prove your identity with GOV.UK One Login"],["p","You'll go to GOV.UK One Login to prove your identity, then come back here. We'll add the result to application ASN-4821-KQ."],["h4","How you can do it"],["p","Using the GOV.UK ID Check app, online with photo ID and security questions, or at a Post Office."],["btn","Continue","!"]],
  do:"Read what you'll need, then select Continue.",
- bh:"You're signed in, so Assent has a unique reference for you, plus your email and phone, but not your name yet. It explains the options before handing you back to One Login, and remembers which application this check is for. If you choose a Post Office check, the result still goes to this application when it's ready. Already proved your identity with Assent? You'd be offered to use it instead.",
- tech:"Assent links One Login's <code>sub</code> to its own user ID rather than using email as the key. If you signed in with a different email from the one you were invited at, staff see it flagged."},
+ bh:"You're signed in, so Assent has a unique reference for you and your email address, but not your name yet. Assent checked that you signed in with the email the invitation was sent to, so you go straight on. It explains the options before handing you back to One Login, and remembers which application this check is for. If you choose a Post Office check, the result still goes to this application when it's ready. Already proved your identity with Assent? You'd be offered to use it instead.",
+ tech:"Assent links One Login's <code>sub</code> to its own user ID rather than using email as the key. With a different email, you'd first see <em>Check the account you signed in with</em> (see below)."},
 {st:"d",at:O,t:"Start proving your identity",
  scr:[["h","You need to prove your identity"],["p","You'll need to answer some questions and may need photo ID."],["btn","Continue","!"]],
  do:"Select Continue.",

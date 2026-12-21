@@ -24,7 +24,9 @@ flowchart TD
 |---|---|---|
 | `/` | Start page: what the service is for, what you need, **Start now** | Always |
 | `/account` | "You've signed in" or "Welcome, *name*", with a prompt to prove identity if not done yet | After sign-in |
-| `/invite/{link}` | "You've been invited to prove your identity", with the application reference and the person's role, and **Continue** | From the invitation email |
+| `/invite/{link}` | "You've been invited to prove your identity", with the application reference, the person's role and the email it was sent to. Asks people to sign in with the GOV.UK One Login they already have (their One Login home lists services they've used), then **Continue** | From the invitation email |
+| `/invite/check-account` | "Check the account you signed in with": the invited email and the One Login email side by side, with **Sign in with a different account**, **Continue with this account** or **This invitation is not for me** | Signed in with a different email from the invited one |
+| `/invite/not-for-you` | "You've been signed out": we've told the people handling the application | Chose *This invitation is not for me* |
 | `/invite/use-identity` | "You've already proved your identity": **Use my confirmed identity**, or prove it again | Invited, and already proven |
 | `/invite/already-confirmed` | "Your identity is already confirmed for this application" | Invitation opened again after confirming |
 | `/invite/used` | "This invitation has already been used" | Someone else's link |
@@ -51,8 +53,8 @@ flowchart LR
     OP["Operational user"] -->|"Add a new reference"| APP[("Application ASN-4821-KQ")]
     OP -->|"Invite Kim (executor)"| LA["Kim's personal link"]
     OP -->|"Invite Sam (beneficiary)"| LB["Sam's personal link"]
-    LA --> KA["Kim signs in with One Login<br>and proves identity"] --> APP
-    LB --> SB["Sam signs in with One Login<br>and proves identity"] --> APP
+    LA --> KA["Kim signs in, account checked,<br>then proves identity"] --> APP
+    LB --> SB["Sam signs in, account checked,<br>then proves identity"] --> APP
     APP --> FIND["Find a reference:<br>who's confirmed, who's outstanding"]
 ```
 
@@ -68,7 +70,21 @@ flowchart LR
 | `/operational/find?reference=` | Goes to the reference, or says it wasn't found |
 | `/operational/references/{ref}/people/{id}` | Click a person's name. **What GOV.UK One Login returned**: outcome or return code, level of confidence (P2), verified name and date of birth, the photo ID used (number masked), address (town and postcode only), route, whether the signed credential is still valid, and other applications the same check is used for. **View full details** shows the document number, full address and the raw credential, and each view is recorded. **Keeping this information** shows when it was collected, a review-by date, any removals and how many times full details were viewed |
 
-Statuses for each person: *Invitation sent*, *Invitation opened*, *Signed in*, *Identity check started*, *Identity confirmed*, *Identity not confirmed*, *Did not finish*, *Identity details not received*.
+Statuses for each person: *Invitation sent*, *Invitation opened*, *Signed in*, *Identity check started*, *Identity confirmed*, *Identity not confirmed*, *Did not finish*, *Identity details not received*, *Opened by someone it wasn't for*.
+
+### Review flags
+
+Any route that isn't the straightforward one (invitation → sign in with the invited email → prove identity) is flagged for caseworkers. The reference page shows *N to review* against the person and a **Needs review** count. The person's page lists each flag under **Review notes**, with when it happened. Flags are never removed.
+
+| Flag | When |
+|---|---|
+| Continued with a different email address | They chose **Continue with this account** (the note shows both emails) |
+| Signed in with another account first, then switched | They chose **Sign in with a different account** (the note shows the first email) |
+| Someone said this invitation wasn't for them | They chose **This invitation is not for me**. The link stays usable |
+| Another One Login account tried to use this link | A second account signed in with a link someone else already claimed |
+| The name confirmed by One Login differs from the invitation | Last name or first initial differ (Kim and Kimberley count as the same) |
+| Used an identity proved earlier | They chose **Use my confirmed identity** rather than a new check (the note shows when it was proved) |
+| Identity not confirmed at first, then confirmed | A failed check before a successful one |
 
 ### What's kept from each identity check
 
@@ -79,11 +95,16 @@ When someone's identity is confirmed, Assent keeps an **evidence record** for th
 
 ### How the links work
 
-- **Personal to one account.** Each link is random and only works for the first One Login account that signs in with it. Anyone else is told *This invitation has already been used*. Only a hash of the link is stored, so it can't be read back from the database.
+- **Sign in first, then the account is checked.** The link always starts with sign-in only, even in same-request mode. Back in Assent, the One Login email is compared with the invited email, ignoring capitals and spaces.
+- **Same email:** the link is claimed and the person goes straight on to prove their identity.
+- **Different email:** the link is **not** claimed yet. The person sees both emails and chooses:
+    - **Sign in with a different account**: signs them out of One Login (otherwise One Login would silently sign them back in) and back to sign-in. If they come back with a different email again, the page says they can continue with this account.
+    - **Continue with this account**: for example, invited at an old or work address. The link is claimed and flagged.
+    - **This invitation is not for me**: signs them out, leaves the link unclaimed and tells staff.
+- **Personal to one account.** Once claimed, a link only works for that One Login account. Anyone else is told *This invitation has already been used*, and the attempt is flagged. Only a hash of the link is stored, so it can't be read back from the database.
 - **Lasts 28 days.** **Resend** makes a new link, and the old one stops working.
-- **Different email?** If the person signs in to One Login with a different email address from the one they were invited at, their check still counts, and the operational screen shows *Different email used* for someone to review.
 - **Already proved their identity?** They can **use their confirmed identity** for the new application without going through One Login again, or prove it again.
-- **Same-request mode** (Journey settings): the link goes straight through sign-in and identity in one trip to One Login.
+- **Same-request mode** (Journey settings) doesn't apply to invitations: the account has to be checked before any identity check.
 
 ### Identities and applications
 
@@ -112,7 +133,7 @@ One Login doesn't publish a client's configuration, and the service has to ask f
 
 | Journey setting | Admin tool setting on assent | Sent as |
 |---|---|---|
-| Scopes: `email`, `phone`, `wallet-subject-id` | Scopes | `scope` (`openid` always) |
+| Scopes: `email`, `phone`, `wallet-subject-id` (default: `email` only) | Scopes | `scope` (`openid` always) |
 | Level of authentication: `Cl.Cm` or `Cl` | Level of authentication | `vtr` |
 | Prove identity: separate step / same request / no | Prove user's identities (P2) | `vtr` `…P2` |
 | Identity claims: core identity, address, passport, driving licence, return code | Claims | `claims` |

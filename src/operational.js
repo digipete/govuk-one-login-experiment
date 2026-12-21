@@ -24,7 +24,7 @@ const date = (iso, time = false) =>
       })
     : "";
 const statusClass = (s) =>
-  s === "identity_confirmed" ? "done" : ["identity_not_confirmed", "not_finished", "details_missing"].includes(s) ? "bad" : ["sent", "opened"].includes(s) ? "wait" : "";
+  s === "identity_confirmed" ? "done" : ["identity_not_confirmed", "not_finished", "details_missing", "not_for_them"].includes(s) ? "bad" : ["sent", "opened"].includes(s) ? "wait" : "";
 const statusTag = (s) => `<strong class="status ${statusClass(s)}">${esc(INVITE_STATUS[s] ?? s)}</strong>`;
 
 function errorSummary(errors) {
@@ -51,6 +51,7 @@ function emailPreview({ reference, invitation, token }) {
     <p>Dear ${esc(invitation.name)},</p>
     <p>You've been asked to prove your identity for application <strong>${esc(reference)}</strong>, where you are recorded as <strong>${esc((ROLES[invitation.role] ?? invitation.role).toLowerCase())}</strong>.</p>
     <p>You can prove your identity online using GOV.UK One Login. It usually takes about 10 minutes. You will not need to enter the application reference: this link is just for you.</p>
+    <p>If you already have a GOV.UK One Login, sign in with it, ideally the one for this email address. You may have one if you've used other government services online.</p>
     <p><a href="${esc(link)}" id="invite-link">Prove your identity</a></p>
     <p>You do not need to pay anything. Proving your identity does not authorise a payment or transfer a property.</p>
     <p>If you do not recognise this email, do not select the link. Contact us and quote the reference above.</p>
@@ -174,7 +175,7 @@ export function operationalRoutes() {
       if (!app) return res.redirect(`/operational/find?reference=${encodeURIComponent(req.params.ref)}`);
       const rows = invitationRows(app);
       const confirmed = rows.filter((x) => x.status === "identity_confirmed").length;
-      const flagged = rows.filter((x) => x.emailMismatch).length;
+      const flagged = rows.filter((x) => x.flags.length).length;
       const table = rows.length
         ? `<table class="table stack" id="checks"><caption>Identity checks requested</caption>
            <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Email</th><th scope="col">Status</th><th scope="col">Confirmed as</th><th scope="col"><span class="small">Actions</span></th></tr></thead>
@@ -185,7 +186,9 @@ export function operationalRoutes() {
              <td data-l="Role">${esc(x.roleText)}</td>
              <td data-l="Email">${esc(x.email)}${
                x.oneLoginEmail ? `<span class="small" style="display:block">Signed in as ${esc(x.oneLoginEmail)}</span>` : ""
-             }${x.emailMismatch ? `<span class="flag email-mismatch">Different email used</span>` : ""}</td>
+             }${x.emailMismatch ? `<span class="flag email-mismatch">Different email used</span>` : ""}${
+               x.flags.length ? `<span class="flag review-flag">${x.flags.length} to review</span>` : ""
+             }</td>
              <td data-l="Status">${statusTag(x.status)}<span class="small" style="display:block">${
                x.verifiedAt ? `Confirmed ${esc(date(x.verifiedAt))}` : `Sent ${esc(date(x.sentAt))}`
              }</span></td>
@@ -210,7 +213,7 @@ export function operationalRoutes() {
            <tr><th scope="row">Created</th><td>${esc(date(app.createdAt, true))}</td></tr>
            <tr><th scope="row">People invited</th><td id="invited-count">${rows.length}</td></tr>
            <tr><th scope="row">Identity confirmed</th><td id="confirmed-count">${confirmed} of ${rows.length}</td></tr>
-           ${flagged ? `<tr><th scope="row">Needs review</th><td>${flagged} signed in with a different email address</td></tr>` : ""}
+           ${flagged ? `<tr><th scope="row">Needs review</th><td id="needs-review">${flagged} ${flagged === 1 ? "person" : "people"} with routes to review</td></tr>` : ""}
          </tbody></table>
          <a class="btn" href="/operational/references/${esc(ref)}/invite" id="invite-person">Invite someone to prove their identity</a>
          ${table}
@@ -418,6 +421,14 @@ export function operationalRoutes() {
            <h1>Identity check for ${esc(row.name)}</h1>
            ${row.emailMismatch ? `<div class="warning"><i aria-hidden="true">!</i><span>This person signed in to One Login with a different email address from the one they were invited at.</span></div>` : ""}
            <h2>Request</h2>${request}
+           <h2>Review notes</h2>${
+             row.flags.length
+               ? `<p>This person's journey did not follow the straightforward route. Check these before relying on the identity check.</p>
+                  <table class="table" id="review-flags"><thead><tr><th scope="col">When</th><th scope="col">What happened</th></tr></thead><tbody>${row.flags
+                    .map((f) => `<tr data-flag="${esc(f.code)}"><td>${esc(fmt(f.at))}</td><td>${esc(f.text)}${f.note ? `<span class="small" style="display:block">${esc(f.note)}</span>` : ""}</td></tr>`)
+                    .join("")}</tbody></table>`
+               : `<p id="no-review-flags">None. This person followed the straightforward route.</p>`
+           }
            <h2>What GOV.UK One Login returned</h2>${result}
            <p><a href="/operational/references/${esc(ref)}">Back to ${esc(ref)}</a></p>`
         )

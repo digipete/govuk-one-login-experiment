@@ -280,12 +280,26 @@ components:
         roleText: { type: string }
         status:
           type: string
-          enum: [sent, opened, signed_in, started, identity_confirmed, identity_not_confirmed, not_finished, details_missing]
+          enum: [sent, opened, signed_in, started, identity_confirmed, identity_not_confirmed, not_finished, details_missing, not_for_them]
         statusText: { type: string }
         sentAt: { type: string, format: date-time }
         openedAt: { type: [string, "null"], format: date-time }
         oneLoginEmail: { type: [string, "null"], description: Email address the person signed in to One Login with }
-        emailMismatch: { type: boolean, description: True if they signed in with a different email address from the invited one }
+        emailMismatch: { type: boolean, description: True if they continued with a different email address from the invited one }
+        flags:
+          type: array
+          description: >
+            Routes that weren't straightforward, for caseworkers to review. Never removed.
+          items:
+            type: object
+            required: [code, at, text]
+            properties:
+              code:
+                type: string
+                enum: [different_email, switched_account, not_for_them, link_reused, name_differs, reused_identity, identity_retry]
+              text: { type: string }
+              note: { type: [string, "null"], description: "For example, the emails or names involved" }
+              at: { type: string, format: date-time }
         verifiedName: { type: [string, "null"] }
         verifiedAt: { type: [string, "null"], format: date-time }
         identityCheckId: { type: [string, "null"], format: uuid }

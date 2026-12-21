@@ -34,7 +34,7 @@ flowchart LR
     I["<b>2. Integration</b><br/>oidc.integration.account.gov.uk"]
     P["<b>3. Production</b><br/>oidc.account.gov.uk"]
     S -- "Gate: admin tool registration<br/>(government email + UK mobile)" --> I
-    I -- "Gate: Engagement Manager ≥ 6 weeks<br/>production config ≥ 10 days" --> P
+    I -- "Gate: Engagement Manager ≥ 6 weeks<br/>production config ≥ 10 days (Wednesday migrations)" --> P
     classDef ready fill:#0a7a4a,stroke:#0a7a4a,color:#fff
     classDef progress fill:#0b1f4b,stroke:#e8a400,stroke-width:3px,color:#fff
     classDef gated fill:#0b1f4b,stroke:#c40f52,stroke-width:3px,color:#fff
@@ -47,7 +47,7 @@ flowchart LR
 |---|---|---|---|---|
 | 🟢 | **Simulator** | Fake One Login with configurable users, responses and error injection | None | **Ready now.** The experiment runs here. |
 | 🟡 | **Integration** | Real One Login test environment with real sign-in screens | Admin tool registration (government email + UK mobile). P2 test identities come from the One Login team. | **Registered as "assent"; client ID and key verified.** First real sign-in still to do. |
-| 🔴 | **Production** | Live | Engagement Manager ≥ 6 weeks ahead; production config ≥ 10 days ahead; changes via Live Service Hub | Out of scope |
+| 🔴 | **Production** | Live | Engagement Manager ≥ 6 weeks ahead; production config ≥ 10 days ahead (migrations only run on Wednesdays, so anything needing a fix slips a week); each identity claim approved separately; changes via Live Service Hub | Out of scope |
 
 ---
 
@@ -72,7 +72,7 @@ sequenceDiagram
     RP->>OL: POST /token (private_key_jwt client assertion)
     OL-->>RP: id_token (ES256) + access_token
     RP->>OL: GET /userinfo (Bearer)
-    OL-->>RP: email, phone, [coreIdentityJWT, address, returnCode]
+    OL-->>RP: email, [coreIdentityJWT, address, returnCode]
     RP->>DID: GET /.well-known/did.json
     DID-->>RP: identity signing keys
     Note over RP: Verify coreIdentityJWT, map sub to our own user ID
@@ -97,9 +97,9 @@ These are product and architecture decisions. Record them; they become the clien
 |---|---|---|
 | **Level of authentication** | `Cl` (password only, only if you hold no personal data) or `Cl.Cm` (password and 2FA by SMS or authenticator app) | `Cl.Cm` |
 | **Identity confidence** | `P0` none, `P1` low, `P2` medium (the most common) | `P0` for sign-in, `P2` for the identity journey |
-| **User attributes** | Scopes `openid` (mandatory), `email`, `phone`. Identity claims via userinfo: `coreIdentityJWT`, `address`, `passport`, `drivingPermit`, `returnCode` | `openid email phone` plus `coreIdentityJWT`, `address`, `returnCode` |
+| **User attributes** | Scopes `openid` (mandatory), `email`, `phone`. Identity claims via userinfo: `coreIdentityJWT`, `address`, `passport`, `drivingPermit`, `returnCode` | `openid email` plus `coreIdentityJWT`, `address`, `returnCode`. `phone` dropped: no user need. `passport` and `drivingPermit` proposed for caseworkers. Every claim needs a "why it's essential" case for production approval |
 | **Token auth method** | `private_key_jwt`, or `client_secret_post` only by exception for third-party platforms | `private_key_jwt` |
-| **Sector identifier** | Sets the pairwise `sub`; services sharing one see the same `sub` for a user | Only matters if services share users; decide before production |
+| **Sector identifier** | Sets the pairwise `sub`; services sharing one see the same `sub` for a user | **Use an HMLR sector ID**, set in the admin tool, so HMLR's different client IDs see the same person as the same person (One Login's advice, December 2026). Decide before production: changing it later changes every user's `sub` |
 | **Public key sharing** | Static key (fine for testing) or a JWKS URL (strongly recommended for production) | Static key locally and in integration |
 | **Clients per environment** | One client ID per environment | One each |
 | **Who owns the config** | Tied to the admin-tool user who created it and **cannot be transferred** | A long-lived team member, not a contractor |
@@ -208,7 +208,7 @@ Run it yourself with `npm run test:security`.
    |---|---|---|
    | Redirect URL | `http://localhost:8080/oidc/authorization-code/callback` | Replace with the prototype's real URL once it has one |
    | Post-logout URL | `http://localhost:8080/signed-out` | Same |
-   | Scopes | `openid`, `email`, `phone` | All ticked for now; trim to what the service needs |
+   | Scopes | `openid`, `email`, `phone` | Ticked on assent. The app now asks for `openid email` only; `phone` can be unticked |
    | Token authentication | `private_key_jwt` | |
    | ID token algorithm | `ES256` | |
    | Public key | Static key | See step 4: it must pair with the private key on the machine that runs the app |
@@ -256,7 +256,9 @@ Run it yourself with `npm run test:security`.
 Not part of the experiment, but plan for it.
 
 - [ ] Register interest for an **Engagement Manager** at [sign-in.service.gov.uk/register](https://www.sign-in.service.gov.uk/register) **≥ 6 weeks** before go-live.
-- [ ] Send them the tested integration client ID and two or more technical contacts. One Login emails a draft JSON config; fill in only the placeholders. Request **≥ 10 days** before private or public beta.
+- [ ] Send them the tested integration client ID and two or more technical contacts. One Login emails a draft JSON config; fill in only the placeholders. Request **≥ 10 days** before private or public beta. Migrations only run on **Wednesdays**, so a config that needs a fix waits for the next Wednesday.
+- [ ] Get each identity claim approved for production. Everything works in integration, but production needs a separate approval, and `passport` and `drivingPermit` need an extra one. Agree with the Engagement Manager **why each claim is essential**.
+- [ ] Set the HMLR **sector identifier** before go-live.
 - [ ] Use a new client ID, `https://oidc.account.gov.uk/` discovery, a **new key pair** and ideally a **JWKS endpoint** (HTTPS, public, answers within 5 seconds, unique `kid`, no IP allowlisting).
 - [ ] Call production only from your production environment. After go-live, changes go through the **Live Service Hub**.
 - [ ] Add **back-channel logout** and end all of a user's sessions when a notification arrives. *Not in the experiment app: the simulator doesn't send these.*
@@ -274,7 +276,9 @@ Nothing here blocks the local experiment. The two production lead times are the 
 | A stable owner for the client config | A long-lived team member | Integration onwards | Decide up front | No |
 | Fictional P2 test identities + KBV answers | GOV.UK One Login team (govuk-one-login@digital.cabinet-office.gov.uk) | Identity journeys in integration | Not stated; **ask early** | No |
 | What each `returnCode` means | GOV.UK One Login team (same mailbox; shared on request) | Handling failed identity checks | Not stated | No |
-| Sector identifier and user sharing | Our architects and any sibling services | Production | Organisation decision | No |
+| Sector identifier and user sharing | Our architects and any sibling services. One Login advises an HMLR sector ID | Production | Organisation decision | No |
+| A "why essential" case for each claim | Us, agreed with the Engagement Manager | Production | Before the production config | No |
+| Content to steer people to their existing One Login | GOV.UK One Login UCD team | Invitation content | Ask early | No |
 | Network access to `*.account.gov.uk` | Our platform team | Integration testing | Internal | No |
 | Engagement Manager | GOV.UK One Login | Production | **⏱ 6+ weeks** | No |
 | Production configuration | GOV.UK One Login | Production | **⏱ 10+ days** | No |

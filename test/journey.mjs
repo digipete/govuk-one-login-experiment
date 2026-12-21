@@ -240,11 +240,13 @@ try {
     const preview = await page.textContent("#preview");
     if (!preview.includes("Cl.Cm.P2") || !preview.includes("S256")) throw new Error(`Unexpected preview: ${preview}`);
   });
-  await step("invitation in same-request mode goes straight through sign in and identity", async () => {
+  await step("invitation in same-request mode still signs in first, then proves identity", async () => {
     await simConfig({ responseConfiguration: { passportDetails: [{ documentNumber: "321654987", icaoIssuerCode: "GBR", expiryDate: "2030-01-01" }] } });
     const ref = await createReference(`${REF}-S`);
-    const link = await inviteTo(ref, "Alex Example", SIM_EMAIL);
+    // Invited under the name the simulator confirms, at the email it signs in with: the straightforward route.
+    const link = await inviteTo(ref, "Geoffrey Hearnshaw", SIM_EMAIL);
     await acceptInvite(link);
+    await page.click("#continue-to-one-login"); // signed in only; the account matched, so straight on
     await page.waitForSelector("#full-name", { timeout: 10000 });
     if ((await page.textContent("#application-ref")).trim() !== ref) throw new Error("Reference lost in same-request mode");
     const panel = await page.textContent("#tester-panel");
@@ -260,6 +262,7 @@ try {
     const shown = (await ops.textContent("#document-number")).trim();
     if (shown.includes("•")) throw new Error("Full details still masked");
     console.log(`     passport: ${masked} (masked), full on request`);
+    await ops.waitForSelector("#no-review-flags"); // nothing unusual about this route
     await simConfig({ responseConfiguration: { passportDetails: null } });
     await page.click("#sign-out");
     await page.waitForSelector("#signed-out", { timeout: 10000 });
@@ -296,17 +299,39 @@ try {
   await simConfig({ responseConfiguration: { sub: `urn:fdc:gov.uk:2022:${randomUUID()}` } });
   ctx = await browser.newContext(creds);
   page = await ctx.newPage();
-  await step("second person proves their identity from their own link", async () => {
+  await step("second person signed in with a different account: shown it, link not yet claimed", async () => {
     await acceptInvite(linkB);
+    await page.waitForSelector("#invited-email", { timeout: 10000 });
+    if ((await page.textContent("#invited-email")).trim() !== "sam@example.com") throw new Error("Invited email not shown");
+    if ((await page.textContent("#signed-in-email")).trim() !== SIM_EMAIL) throw new Error("Signed-in email not shown");
+    const { application } = await internal(`/applications/${REF}`);
+    if (application.invitations.find((i) => i.name === "Sam Example").userId) throw new Error("Link claimed before the person chose");
+  });
+  await step("switches account: signed out of One Login, back in with the invited email", async () => {
+    await simConfig({ responseConfiguration: { email: "sam@example.com" } });
+    await page.click("#switch-account");
+    await page.waitForSelector("#continue-to-one-login", { timeout: 15000 });
+  });
+  await step("second person proves their identity from their own link", async () => {
     await page.click("#continue-to-one-login");
     await page.click("#confirm-details");
     const progress = await page.textContent("#application-progress");
     if (!progress.includes("2 of 2")) throw new Error(`Expected 2 of 2: ${progress}`);
   });
-  await step("operational: both confirmed; a different sign-in email is flagged", async () => {
+  await step("operational: both confirmed; the account switch and another account's attempt are flagged", async () => {
     const t = await checksTable(REF);
     if ((await ops.textContent("#confirmed-count")).trim() !== "2 of 2") throw new Error(`Count: ${t}`);
-    if (!(await ops.$(".email-mismatch"))) throw new Error("Different email not flagged");
+    if (await ops.$(".email-mismatch")) throw new Error("Flagged as a different email after switching to the invited one");
+    const { application } = await internal(`/applications/${REF}`);
+    const flags = Object.fromEntries(application.invitations.map((i) => [i.name, i.flags.map((f) => f.code)]));
+    if (!flags["Sam Example"].includes("switched_account")) throw new Error(`Switch not flagged: ${JSON.stringify(flags)}`);
+    if (!flags["Kim Example"].includes("link_reused")) throw new Error(`Second account's attempt not flagged: ${JSON.stringify(flags)}`);
+    if (!flags["Sam Example"].includes("name_differs")) throw new Error("Different name not flagged");
+    const sam = application.invitations.find((i) => i.name === "Sam Example");
+    await ops.goto(`${BASE}/operational/references/${REF}/people/${sam.inviteId}`);
+    const notes = await ops.textContent("#review-flags");
+    if (!notes.includes(`First signed in as ${SIM_EMAIL}`)) throw new Error(`Review notes: ${notes}`);
+    console.log(`     flags: ${Object.entries(flags).map(([n, f]) => `${n}: ${f.join(", ")}`).join("; ")}`);
   });
   await step("caseworker sees what One Login returned for a person, masked by default", async () => {
     await ops.goto(`${BASE}/operational/references/${REF}`);
@@ -382,7 +407,7 @@ try {
   await ctx.close();
 
   // Someone with no invitation: their identity is theirs, linked later (or never).
-  await simConfig({ responseConfiguration: { sub: `urn:fdc:gov.uk:2022:${randomUUID()}` } });
+  await simConfig({ responseConfiguration: { sub: `urn:fdc:gov.uk:2022:${randomUUID()}`, email: SIM_EMAIL } });
   ctx = await browser.newContext(creds);
   page = await ctx.newPage();
   await step("proves identity without an application", async () => {
@@ -418,6 +443,51 @@ try {
     await page.waitForSelector("#accept-invite");
   });
   await ctx.close();
+
+  // Signed in with an account whose email differs from the invitation.
+  await simConfig({ responseConfiguration: { sub: `urn:fdc:gov.uk:2022:${randomUUID()}`, email: SIM_EMAIL } });
+  ctx = await browser.newContext(creds);
+  page = await ctx.newPage();
+  await step("continues with a different account: claimed, then flagged for caseworkers", async () => {
+    const ref = await createReference(`${REF}-5`);
+    const link = await inviteTo(ref, "Geoffrey Hearnshaw", "old.address@example.com");
+    await acceptInvite(link);
+    await page.waitForSelector("#continue-with-account", { timeout: 10000 });
+    await page.click("#continue-with-account");
+    await page.click("#continue-to-one-login");
+    await page.click("#confirm-details");
+    await page.waitForSelector("#confirmation");
+    await checksTable(ref);
+    if (!(await ops.$(".email-mismatch")) || !(await ops.$("#needs-review"))) throw new Error("Different email not flagged");
+    await ops.click(".person-link");
+    const notes = await ops.textContent("#review-flags");
+    if (!notes.includes("Invited at old.address@example.com")) throw new Error(`Review notes: ${notes}`);
+    if (notes.includes("name confirmed")) throw new Error("Same name flagged as different");
+  });
+  await ctx.close();
+
+  await simConfig({ responseConfiguration: { sub: `urn:fdc:gov.uk:2022:${randomUUID()}` } });
+  ctx = await browser.newContext(creds);
+  page = await ctx.newPage();
+  await step("invitation isn't for them: signed out, link unclaimed, flagged", async () => {
+    const ref = await createReference(`${REF}-6`);
+    const link = await inviteTo(ref, "Lee Example", "lee@example.com");
+    await page.goto(link);
+    if ((await page.textContent("#landing-email")).trim() !== "lee@example.com") throw new Error("Landing page doesn't name the invited email");
+    await page.click("#accept-invite");
+    await page.click("#not-for-me", { timeout: 10000 });
+    await page.waitForSelector("#not-for-you", { timeout: 15000 });
+    await page.goto(`${BASE}/account`);
+    await page.waitForURL(/session-expired/); // signed out
+    const t = await checksTable(ref);
+    if (!t.includes("Opened by someone it wasn't for")) throw new Error(`Status: ${t}`);
+    const { application } = await internal(`/applications/${ref}`);
+    const [lee] = application.invitations;
+    if (lee.userId || !lee.flags.some((f) => f.code === "not_for_them")) throw new Error("Claimed, or not flagged");
+    await page.goto(link);
+    await page.waitForSelector("#accept-invite"); // still works for the right person
+  });
+  await ctx.close();
   await opsCtx.close();
 
   // A different browser with no session.
@@ -449,6 +519,6 @@ try {
   console.error(await page?.content().catch(() => ""));
   process.exitCode = 1;
 } finally {
-  await simConfig({ responseConfiguration: { sub: original.responseConfiguration?.sub, returnCodes: [] } }).catch(() => {});
+  await simConfig({ responseConfiguration: { sub: original.responseConfiguration?.sub, email: original.responseConfiguration?.email ?? SIM_EMAIL, returnCodes: [] } }).catch(() => {});
   await browser.close();
 }

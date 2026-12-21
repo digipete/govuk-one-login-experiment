@@ -30,7 +30,8 @@ These are the web pages someone uses in their browser:
 
 - **Start page.** What the service is for, what you'll need, and a **Start now** button.
 - **Your account.** Shows you're signed in, and asks you to prove your identity if you haven't yet.
-- **Invitations.** Staff invite each person on an application by email. Each person gets their own link, which already knows the application's reference, so they never have to type it. See [how identities and applications fit together](#how-identities-and-applications-fit-together).
+- **Invitations.** Staff invite each person on an application by email. Each person gets their own link, which already knows the application's reference, so they never have to type it. The invitation asks people to use the GOV.UK One Login they already have.
+- **Check the account you signed in with.** If someone signs in with a different email from the one they were invited at, they're shown both and choose: sign in with another account, continue with this one, or say the invitation isn't for them. See [how identities and applications fit together](#how-identities-and-applications-fit-together).
 - **Operational screens** (for staff). Add a new reference, invite people to prove their identity, and find a reference to see who has confirmed their identity and who hasn't. In the prototype, the invitation email is shown on screen rather than sent. Click a person to see **what One Login returned** for them: level of confidence, verified name, date of birth, address and photo ID, masked until a caseworker asks for full details (which is recorded).
 - **Prove your identity.** Explains what happens next (photo ID, the app, online or at a Post Office) before sending you to One Login.
 - **Check your details.** Shows your name, date of birth and address, as confirmed by One Login.
@@ -83,9 +84,10 @@ The rules:
 - **Prove once, use many times.** Someone already proven who is invited to another application uses the same identity. No need to go through One Login again.
 - **No application is fine.** People can prove their identity before they're invited to anything. When they're invited later, they use the identity they already proved.
 - **Applications don't change check.** An application stays on the check it was linked to. If someone proves again later, the new check is only used for new applications.
-- **Who sees what.** People see their own details and a count, like "1 of 2 confirmed". Only staff see everyone on an application, including anyone who signed in with a different email address from the one they were invited at.
+- **Who sees what.** People see their own details and a count, like "1 of 2 confirmed". Only staff see everyone on an application.
+- **Anything unusual is flagged.** A different email, switching accounts, "this isn't for me", someone else trying the link, a name that differs from the invitation, reusing an older check, or a failed check before a successful one. Caseworkers see each one, with when it happened, so they can review it.
 - **Post Office checks.** The result goes to the application the person was invited to, or to none if they started without an invitation.
-- **Joining an application.** Only by invitation. Each person gets their own link, which only works for them, and signs in with their own One Login.
+- **Joining an application.** Only by invitation. Each person gets their own link and signs in first. The link becomes theirs only once their account is checked: straight away if the email matches, or once they choose to continue with a different one.
 
 ## What we keep from each identity check
 

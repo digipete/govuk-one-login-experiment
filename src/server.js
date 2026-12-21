@@ -9,10 +9,10 @@ import { verifyCoreIdentity } from "./identity.js";
 import { kv, KvSessionStore } from "./store.js";
 import { log, metric, requestLogger } from "./log.js";
 import { addApplicationToProfile, issueHandoffCode, linkUser, saveProfile } from "./users.js";
-import { confirmedParty, recordParty } from "./applications.js";
+import { confirmedParty, getApplication, recordParty } from "./applications.js";
 import { recordIdentityCheck } from "./identities.js";
 import { recordEvidence } from "./evidence.js";
-import { claim } from "./invitations.js";
+import { checkAccount, flagInvitation, getInvitation, namesDiffer } from "./invitations.js";
 import { operationalRoutes } from "./operational.js";
 import { internalApi } from "./internal-api.js";
 import { errorPage, problemPage, serviceDestination, serviceRoutes, sessionExpiredPage, signedOutPage } from "./service.js";
@@ -143,11 +143,15 @@ app.get("/developer", (req, res) => {
 });
 
 // flow: "developer" (this page), "service" (the user-facing pages) or a separate front end (return_to).
-async function startJourney(req, res, journey, { flow = "developer", inPersonReturn = false, applicationRef } = {}) {
+// separate: sign in only, even if Journey settings ask for identity in the same request. Invitations
+// use it, so the account can be checked against the invitation before any identity check.
+async function startJourney(req, res, journey, { flow = "developer", inPersonReturn = false, applicationRef, separate = false } = {}) {
   const returnTo = checkReturnTo(req.query.return_to);
   const clientState = checkClientState(req.query.state);
   // The user-facing service asks for what Journey settings say; the rest use the fixed request.
-  const request = flow === "service" && !returnTo ? authorizeRequest(readSettings(req), journey) : defaultRequest(journey);
+  const settings = readSettings(req);
+  if (separate && settings.identity === "single") settings.identity = "separate";
+  const request = flow === "service" && !returnTo ? authorizeRequest(settings, journey) : defaultRequest(journey);
   const pending = await buildAuthorizeUrl(request);
   req.session.pending = {
     state: pending.state, nonce: pending.nonce, vtr: pending.vtr, journey: pending.journey, codeVerifier: pending.codeVerifier,
@@ -156,6 +160,8 @@ async function startJourney(req, res, journey, { flow = "developer", inPersonRet
     applicationRef: flow === "service" ? (applicationRef ?? req.session.applicationRef) : undefined,
     // The invitation this sign-in came from, if any (user-facing service only).
     invite: flow === "service" ? req.session.invite : undefined,
+    // The email of an account they signed out of to switch accounts (flagged for caseworkers).
+    switchedFrom: flow === "service" && req.session.invite ? req.session.switchedFrom : undefined,
   };
   // What we asked One Login for (no personal data), so its answer can be matched in the logs.
   log("info", "authorize request", {
@@ -251,16 +257,22 @@ app.get(paths.callback, async (req, res, next) => {
       idClaims, userinfo, identity, identityCheck: identity ? identityCheck : undefined,
     });
 
-    // Signed in through an invitation: it now belongs to this One Login account. If another
-    // account already used it, nothing is linked and the person is told.
-    let inviteOk = Boolean(pending.invite);
-    if (pending.invite) {
-      inviteOk = (await claim(pending.invite.reference, pending.invite.inviteId, linked.userId, userinfo.email)).ok;
-      if (!inviteOk) log("warn", "invitation already used by another account", { requestId: req.requestId });
+    // Signed in through an invitation. The link is NOT claimed here: /invite/continue checks the
+    // account's email against the invitation first. If another account already claimed it,
+    // nothing is linked, the person is told, and the attempt is flagged for caseworkers.
+    const inviteState = pending.invite
+      ? await checkAccount(pending.invite.reference, pending.invite.inviteId, linked.userId, userinfo.email)
+      : undefined;
+    const inviteOk = Boolean(pending.invite) && !["someone_else", "missing"].includes(inviteState);
+    if (inviteState === "someone_else") {
+      log("warn", "invitation already used by another account", { requestId: req.requestId });
+      await flagInvitation(pending.invite.reference, pending.invite.inviteId, "link_reused");
     }
 
-    // Link the check to the application it was for, if there is one.
-    const applicationRef = pending.invite && !inviteOk ? undefined : pending.applicationRef;
+    // Link the check to the application it was for, if there is one. Through an invitation, only
+    // once the invitation belongs to this account.
+    const applicationRef = pending.invite && inviteState !== "mine" ? undefined : pending.applicationRef;
+    const before = applicationRef ? (await getApplication(applicationRef))?.parties?.[linked.userId]?.status : undefined;
     if (applicationRef && pending.journey === "identity") {
       const party = identity
         ? confirmedParty(identityCheck)
@@ -270,6 +282,15 @@ app.get(paths.callback, async (req, res, next) => {
       const app = await recordParty(applicationRef, linked.userId, party);
       await addApplicationToProfile(linked.userId, applicationRef);
       const kept = identityCheck && app.parties[linked.userId].identityCheckId !== identityCheck.checkId;
+      // Routes that weren't straightforward are flagged for caseworkers.
+      if (pending.invite && identity && !kept) {
+        const { reference, inviteId } = pending.invite;
+        if (before === "identity_not_confirmed") await flagInvitation(reference, inviteId, "identity_retry");
+        const invited = (await getInvitation(reference, inviteId))?.name;
+        if (namesDiffer(invited, identityCheck.name)) {
+          await flagInvitation(reference, inviteId, "name_differs", `Invited as ${invited}, confirmed as ${identityCheck.name}`);
+        }
+      }
       log("info", "application identity outcome", {
         requestId: req.requestId, applicationRef, status: party.status,
         // Already confirmed on this application: it stays on its original check.
@@ -306,6 +327,7 @@ app.get(paths.callback, async (req, res, next) => {
       req.session.user = user;
       if (applicationRef) req.session.applicationRef = applicationRef;
       if (inviteOk) req.session.invite = pending.invite;
+      if (inviteOk && pending.switchedFrom) req.session.switchedFrom = pending.switchedFrom;
       if (pending.inPersonReturn) req.session.user.inPersonReturn = true;
       req.session.save((saveErr) => (saveErr ? next(saveErr) : res.redirect(destination)));
     });
@@ -342,10 +364,35 @@ app.get("/sign-out", async (req, res, next) => {
   }
 });
 
+// Sign out of this service AND One Login, then carry on at one of our own invitation pages, with a
+// few session values carried over (for example the invitation, to sign in with another account).
+async function signOutThen(req, res, next, { after, carry = {} }) {
+  try {
+    const idToken = req.session.user?.idToken;
+    const state = randomUUID();
+    await kv.put(`logout#${state}`, { after, carry }, 600);
+    req.session.destroy(async (err) => {
+      try {
+        if (err) throw err;
+        res.clearCookie("experiment.sid");
+        res.redirect(idToken ? await buildLogoutUrl(idToken, state) : `${paths.signedOut}?state=${state}`);
+      } catch (e) {
+        next(e);
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 app.get(paths.signedOut, async (req, res, next) => {
   try {
     const pendingLogout = typeof req.query.state === "string" ? await kv.take(`logout#${req.query.state}`) : undefined;
     if (pendingLogout?.returnTo) return res.redirect(pendingLogout.returnTo);
+    if (typeof pendingLogout?.after === "string" && pendingLogout.after.startsWith("/invite/")) {
+      Object.assign(req.session, pendingLogout.carry ?? {});
+      return req.session.save((err) => (err ? next(err) : res.redirect(pendingLogout.after)));
+    }
     res.send(signedOutPage(req));
   } catch (err) {
     next(err);
@@ -354,7 +401,7 @@ app.get(paths.signedOut, async (req, res, next) => {
 
 // The user-facing service: start page, account, prove identity, check details, problems.
 app.use(operationalRoutes());
-app.use(serviceRoutes({ startJourney }));
+app.use(serviceRoutes({ startJourney, signOutThen }));
 
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, _next) => {

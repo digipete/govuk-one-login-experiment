@@ -14,7 +14,7 @@ import express from "express";
 import { config } from "./config.js";
 import { getApplication, isConfirmedOn, recordParty, STATUS, summarise, confirmedParty } from "./applications.js";
 import {
-  ROLES, checkAccount, claim, flagInvitation, getInvitation, markNotForThem, markOpened, namesDiffer, resolveLink,
+  ROLES, checkAccount, claim, flagInvitation, getInvitation, hasClaimedInvitation, markNotForThem, markOpened, namesDiffer, resolveLink,
 } from "./invitations.js";
 import { addApplicationToProfile, getProfile, setIdentityCheckId, setPendingApplication } from "./users.js";
 import { getIdentityCheck, recordIdentityCheck } from "./identities.js";
@@ -373,6 +373,20 @@ export function serviceRoutes({ startJourney, signOutThen }) {
   const r = express.Router();
   r.use(express.urlencoded({ extended: false, limit: "4kb" }));
   const signedIn = (req, res, next) => (req.session.user ? next() : res.redirect("/session-expired"));
+  // Signed in through an invitation, but it isn't (yet) this account's: back to the account check,
+  // which claims it, asks about a different email, or refuses. Never skipped by going to a later page.
+  const invitationClaimed = async (req, res, next) => {
+    try {
+      const inv = req.session.invite;
+      if (!inv) return next();
+      const { userId, userinfo } = req.session.user;
+      const state = await checkAccount(inv.reference, inv.inviteId, userId, userinfo?.email);
+      if (state === "mine" && req.session.applicationRef === inv.reference) return next();
+      res.redirect(req.method === "POST" ? 303 : 302, "/invite/continue");
+    } catch (err) {
+      next(err);
+    }
+  };
   const go = (journey, extra) => (req, res, next) => startJourney(req, res, journey, { flow: "service", ...extra }).catch(next);
 
   r.get("/", (req, res) => {
@@ -446,7 +460,7 @@ export function serviceRoutes({ startJourney, signOutThen }) {
     );
   });
 
-  r.get("/prove-your-identity", signedIn, (req, res) => {
+  r.get("/prove-your-identity", signedIn, invitationClaimed, (req, res) => {
     res.send(
       layout(
         "Prove your identity",
@@ -467,7 +481,7 @@ export function serviceRoutes({ startJourney, signOutThen }) {
       )
     );
   });
-  r.get("/prove-your-identity/start", signedIn, async (req, res, next) => {
+  r.get("/prove-your-identity/start", signedIn, invitationClaimed, async (req, res, next) => {
     try {
       // After a Post Office check, the result belongs to the application they started it for.
       // Only an invitation links a check to an application.
@@ -475,6 +489,8 @@ export function serviceRoutes({ startJourney, signOutThen }) {
       if (!applicationRef && req.session.user.inPersonReturn) {
         applicationRef = (await getProfile(req.session.user.userId))?.lastApplicationRef ?? undefined;
       }
+      // Only someone who has claimed an invitation to the application can add their check to it.
+      if (!(await hasClaimedInvitation(applicationRef, req.session.user.userId))) applicationRef = undefined;
       if (applicationRef) {
         await recordParty(applicationRef, req.session.user.userId, { status: "started" });
         await addApplicationToProfile(req.session.user.userId, applicationRef);
@@ -669,7 +685,11 @@ export function serviceRoutes({ startJourney, signOutThen }) {
       if (!inv) return res.redirect("/account");
       const u = req.session.user;
       const state = await checkAccount(inv.reference, inv.inviteId, u.userId, u.userinfo?.email);
-      if (state === "missing") return res.redirect("/account");
+      if (state === "missing") {
+        delete req.session.invite;
+        delete req.session.applicationRef;
+        return req.session.save(() => res.redirect("/account"));
+      }
       if (state === "someone_else") {
         await flagInvitation(inv.reference, inv.inviteId, "link_reused");
         return inviteUsed(req, res);
@@ -741,7 +761,7 @@ export function serviceRoutes({ startJourney, signOutThen }) {
     if (!inv) return res.redirect("/account");
     signOutThen(req, res, next, {
       after: "/invite/sign-in",
-      carry: { invite: inv, applicationRef: inv.reference, switchedFrom: req.session.user.userinfo?.email ?? "an account with no email" },
+      carry: { invite: inv, switchedFrom: req.session.user.userinfo?.email ?? "an account with no email" },
     });
   });
   r.get("/invite/sign-in", (req, res, next) => {
@@ -791,7 +811,7 @@ export function serviceRoutes({ startJourney, signOutThen }) {
       )
     );
   });
-  r.get("/invite/use-identity", signedIn, (req, res) => {
+  r.get("/invite/use-identity", signedIn, invitationClaimed, (req, res) => {
     const u = req.session.user;
     const ref = req.session.applicationRef;
     if (!ref || !u.identity || !req.session.invite) return res.redirect("/account");
@@ -808,7 +828,7 @@ export function serviceRoutes({ startJourney, signOutThen }) {
       )
     );
   });
-  r.post("/invite/use-identity", signedIn, async (req, res, next) => {
+  r.post("/invite/use-identity", signedIn, invitationClaimed, async (req, res, next) => {
     try {
       const u = req.session.user;
       const ref = req.session.applicationRef;
@@ -880,7 +900,8 @@ export function serviceRoutes({ startJourney, signOutThen }) {
       const found = await resolveLink(req.params.token);
       if (!found) return res.redirect(`/invite/${encodeURIComponent(req.params.token)}`);
       req.session.invite = { reference: found.reference, inviteId: found.inviteId };
-      req.session.applicationRef = found.reference;
+      // The application is only set once the invitation belongs to this account (afterClaim).
+      delete req.session.applicationRef;
       if (req.session.user) return req.session.save(() => res.redirect("/invite/continue"));
       // Always sign in on its own first, so the account can be checked before any identity check.
       go("auth", { separate: true })(req, res, next);

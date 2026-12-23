@@ -136,9 +136,11 @@ resource "aws_apigatewayv2_stage" "app" {
   }
   access_log_settings {
     destination_arn = aws_cloudwatch_log_group.app_access.arn
+    # No path: it would record people's personal invitation links, and API Gateway can't hide part
+    # of it. The app's own log has the path (links hidden) under the same requestId.
     format = jsonencode({
       requestId        = "$context.requestId", ip = "$context.identity.sourceIp", method = "$context.httpMethod",
-      path             = "$context.path", routeKey = "$context.routeKey", status = "$context.status",
+      routeKey         = "$context.routeKey", status = "$context.status",
       latencyMs        = "$context.responseLatency", integrationStatus = "$context.integrationStatus",
       integrationError = "$context.integrationErrorMessage", iamCaller = "$context.identity.userArn",
       userAgent        = "$context.identity.userAgent"

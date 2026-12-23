@@ -39,6 +39,14 @@ export function requestContext(req) {
   }
 }
 
+// Personal invitation links work for whoever holds them, so the link is never written to a log.
+// Anything after /invite/ that isn't one of our own pages is hidden (routes ignore case, so does this).
+const INVITE_PAGES = new Set([
+  "continue", "check-account", "switch-account", "sign-in", "not-for-me", "not-for-you", "used", "already-confirmed", "use-identity",
+]);
+export const safePath = (path) =>
+  path.replace(/^(\/invite\/)([^/]+)/i, (all, prefix, part) => (INVITE_PAGES.has(part.toLowerCase()) ? all : `${prefix}[link hidden]`));
+
 // Access log per request. Logs the path only: query strings carry codes and state.
 export function requestLogger(req, res, next) {
   const started = process.hrtime.bigint();
@@ -48,7 +56,7 @@ export function requestLogger(req, res, next) {
     log("info", "request", {
       requestId: req.requestId,
       method: req.method,
-      path: req.path,
+      path: safePath(req.path),
       status: res.statusCode,
       ms: Number((process.hrtime.bigint() - started) / 1_000_000n),
     });

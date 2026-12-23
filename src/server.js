@@ -7,12 +7,12 @@ import { buildAuthorizeUrl, buildLogoutUrl, CLAIMS, defaultRequest, getOidcConfi
 import { authorizeRequest, claimUri, readSettings } from "./settings.js";
 import { verifyCoreIdentity } from "./identity.js";
 import { kv, KvSessionStore } from "./store.js";
-import { log, metric, requestLogger } from "./log.js";
+import { log, metric, requestLogger, safePath } from "./log.js";
 import { addApplicationToProfile, issueHandoffCode, linkUser, saveProfile } from "./users.js";
 import { confirmedParty, getApplication, recordParty } from "./applications.js";
 import { recordIdentityCheck } from "./identities.js";
 import { recordEvidence } from "./evidence.js";
-import { checkAccount, flagInvitation, getInvitation, namesDiffer } from "./invitations.js";
+import { checkAccount, flagInvitation, getInvitation, hasClaimedInvitation, namesDiffer } from "./invitations.js";
 import { operationalRoutes } from "./operational.js";
 import { internalApi } from "./internal-api.js";
 import { errorPage, problemPage, serviceDestination, serviceRoutes, sessionExpiredPage, signedOutPage } from "./service.js";
@@ -269,9 +269,10 @@ app.get(paths.callback, async (req, res, next) => {
       await flagInvitation(pending.invite.reference, pending.invite.inviteId, "link_reused");
     }
 
-    // Link the check to the application it was for, if there is one. Through an invitation, only
-    // once the invitation belongs to this account.
-    const applicationRef = pending.invite && inviteState !== "mine" ? undefined : pending.applicationRef;
+    // Link the check to the application it was for, if there is one, and only if this account has
+    // claimed an invitation to it (also true for someone returning from a Post Office).
+    const invitedTo = pending.invite && inviteState !== "mine" ? undefined : pending.applicationRef;
+    const applicationRef = (await hasClaimedInvitation(invitedTo, linked.userId)) ? invitedTo : undefined;
     const before = applicationRef ? (await getApplication(applicationRef))?.parties?.[linked.userId]?.status : undefined;
     if (applicationRef && pending.journey === "identity") {
       const party = identity
@@ -406,7 +407,7 @@ app.use(serviceRoutes({ startJourney, signOutThen }));
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, _next) => {
   const status = err.status === 400 ? 400 : 500;
-  log("error", "request failed", { requestId: req.requestId, path: req.path, status, error: err.message, stack: err.stack });
+  log("error", "request failed", { requestId: req.requestId, path: safePath(req.path), status, error: err.message, stack: err.stack });
   res.status(status).send(errorPage(req, err.message, req.requestId));
 });
 

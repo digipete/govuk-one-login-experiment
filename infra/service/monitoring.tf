@@ -176,7 +176,7 @@ locals {
     }
     "6-internal-api-callers" = {
       groups = [aws_cloudwatch_log_group.app_access.name]
-      query  = "fields @timestamp, method, path, status, iamCaller\n| filter routeKey like /internal/\n| stats count() by iamCaller, status"
+      query  = "fields @timestamp, method, routeKey, status, iamCaller\n| filter routeKey like /internal/\n| stats count() by iamCaller, status"
     }
     "7-health-check-failures" = {
       groups = [aws_cloudwatch_log_group.healthcheck.name]

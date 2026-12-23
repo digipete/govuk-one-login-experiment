@@ -23,6 +23,8 @@ jobs:
       - name: Dependency audit (production deps, high+)
         run: npm audit --omit=dev --audit-level=high
       - run: npm run keys
+      - name: Invitation links are hidden in logs
+        run: npm run test:logs
       - name: Pull simulator image (retries transient registry errors)
         run: |
           for i in 1 2 3 4 5; do

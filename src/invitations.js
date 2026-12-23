@@ -203,6 +203,14 @@ export async function checkAccount(reference, inviteId, userId, oneLoginEmail) {
   return sameEmail(oneLoginEmail, i.email) ? "match" : "mismatch";
 }
 
+// Has this person claimed an invitation to this application? Nobody's identity check may be added
+// to an application without one, whatever page or address the request came from.
+export async function hasClaimedInvitation(reference, userId) {
+  if (!reference || !userId) return false;
+  const app = await getApplication(reference);
+  return Object.values(app?.invitations ?? {}).some((i) => i.userId === userId);
+}
+
 // Someone who signed in says the invitation isn't for them. The link stays unclaimed.
 export async function markNotForThem(reference, inviteId, oneLoginEmail) {
   await kv.update(appKey(reference), (current) => {

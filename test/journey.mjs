@@ -429,6 +429,32 @@ try {
     await page.goto(`${BASE}/account`);
     if (!(await page.textContent("#identity-used-for")).includes(`${REF}-3`)) throw new Error("Not linked");
   });
+  // This person is signed in with a proven identity, and gets hold of links that aren't theirs.
+  await step("someone else's invitation can't be joined by going straight to a later page", async () => {
+    const get = (path) => page.request.get(path.startsWith("http") ? path : `${BASE}${path}`, { maxRedirects: 0 });
+    const linkedTo = async (ref) => (await internal(`/applications/${ref}`)).application.parties;
+    const unclaimedRef = await createReference(`${REF}-X`);
+    const unclaimed = await inviteTo(unclaimedRef, "Alex Example", "alex@example.com");
+    const before = (await linkedTo(REF)).length;
+    // linkA was used by person A; the other has not been claimed by anyone.
+    for (const link of [linkA, unclaimed]) {
+      for (const attempt of [
+        () => page.request.post(`${BASE}/invite/use-identity`, { maxRedirects: 0 }),
+        () => get("/invite/use-identity"),
+        () => get("/prove-your-identity"),
+        () => get("/prove-your-identity/start"),
+      ]) {
+        await get(`${link}/continue`); // don't follow the redirect to the account check
+        const res = await attempt();
+        const to = res.headers().location;
+        if (to !== "/invite/continue") throw new Error(`Not sent back to the account check: ${res.status()} ${to}`);
+      }
+    }
+    if ((await linkedTo(REF)).length !== before) throw new Error("Joined an application through a used invitation");
+    if ((await linkedTo(unclaimedRef)).length) throw new Error("Joined an application without claiming the invitation");
+    await page.goto(`${BASE}/account`);
+    if ((await page.textContent("#applications")).includes(`${REF}-X`)) throw new Error("Application added to the account");
+  });
   await step("operational: resending an invitation replaces the old link", async () => {
     const ref = await createReference(`${REF}-4`);
     const first = await inviteTo(ref, "Pat Example", "pat@example.com");

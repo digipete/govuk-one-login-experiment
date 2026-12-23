@@ -71,6 +71,10 @@ run "dev_with_simulator" {
     error_message = "internal API must require IAM"
   }
   assert {
+    condition     = !strcontains(aws_apigatewayv2_stage.app.access_log_settings[0].format, "$context.path")
+    error_message = "the access log must not record paths: they contain personal invitation links"
+  }
+  assert {
     condition     = length(aws_cloudwatch_metric_alarm.this) == 8
     error_message = "expected 8 alarms with the simulator"
   }

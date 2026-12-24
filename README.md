@@ -55,6 +55,7 @@ The app deploys to AWS Lambda (eu-west-2) with Terraform and GitHub Actions. `de
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Alarms, fault finding, rollback, key rotation |
 | [docs/FRONTEND-INTEGRATION.md](docs/FRONTEND-INTEGRATION.md), [docs/openapi.yaml](docs/openapi.yaml) | Contract for the separate front-end server |
 | [docs/TEARDOWN.md](docs/TEARDOWN.md) | Removing everything and checking nothing is left |
+| [docs/REBUILD.md](docs/REBUILD.md) | Building it from nothing, what to do by hand afterwards, and what can expire |
 
 ```bash
 AWS_PROFILE=newacct bash scripts/aws/bootstrap.sh     # once per account

@@ -1,5 +1,7 @@
 # Tearing it all down
 
+To build it again afterwards, and for what can expire, see [REBUILD.md](REBUILD.md).
+
 Everything in AWS was created by Terraform and is tagged `Project=govuk-ol`, so it can all be
 removed with a single command, and you can check afterwards that nothing is left.
 
@@ -20,7 +22,8 @@ This takes 1–3 minutes. It deletes, **permanently**:
 - all logs, alarms, the dashboard, the APIs and the functions
 
 The bootstrap stays, so you can redeploy at any time with `scripts/aws/deploy.sh dev`.
-A redeploy generates a **new** key pair, which you'd need to re-register in the One Login admin tool for `integration`.
+A redeploy generates a **new** address and key pair, which you'd need to register again in the One Login admin tool
+for every environment that uses real One Login (now both `dev` and `integration`). See [REBUILD.md](REBUILD.md).
 
 ## Everything (including the bootstrap)
 
@@ -33,7 +36,7 @@ AWS_PROFILE=newacct bash scripts/aws/teardown.sh all
 The script works in this order:
 
 1. Destroys every environment that has state (`dev`, `integration`).
-2. Destroys the bootstrap: the ECR repo and its images, the GitHub deploy role, the OIDC provider (only if bootstrap created it), and the state bucket with all its versions.
+2. Destroys the bootstrap: the ECR repo and its images, the GitHub deploy role, the OIDC provider (only if bootstrap created it and no other project in the account uses it), and the state bucket with all its versions.
 3. Runs [inventory.sh](../scripts/aws/inventory.sh), which should list nothing under either heading. Deleted resources can still show in the tagging API for a few minutes, so re-run it later if anything appears.
 
 It asks you to type the account ID first. Add `--yes` to skip that prompt.
